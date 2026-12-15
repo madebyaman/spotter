@@ -1,0 +1,28 @@
+# AGENTS.md
+
+Spotter: Ultraworking-style work cycles in Rust. Read `README.md` for usage and the protocol.
+
+## Layout
+
+- `crates/core`: config, state machine (`state.rs`), wire protocol, judge prompt/summary. Pure: no I/O, no clock (time is passed in). Most logic and tests live here.
+- `crates/spotterd`: tokio daemon. One actor (`server.rs`) owns state, SQLite (`store.rs`), timers, activity sampling and the AI judge.
+- `crates/client`: blocking socket client, shared by the CLI, window and tray.
+- `crates/spot`: CLI. `crates/spotter-ui`: GPUI window + settings. `crates/spotter-tray`: macOS menu bar.
+
+## Commands
+
+```sh
+cargo build --workspace
+cargo test --workspace
+cargo clippy --workspace --all-targets   # keep it warning-free
+```
+
+Isolated dev run: set `SPOTTER_SOCKET`, `SPOTTER_DB`, `SPOTTER_CONFIG` to temp paths, then run `target/debug/spotterd` and `target/debug/spot`.
+
+## Rules
+
+- Timers never advance phases on their own; prep, review and debrief are untimed.
+- Keep `core` pure. Every state change is an event: persist, then apply, then broadcast.
+- Target is Fedora + Hyprland; macOS only needs to work.
+- UI must look native per OS: use `native-theme-gpui` geometry/widgets (see `spotter-ui/src/widgets.rs`), not custom styling. Stay on gpui-kit 0.13 until native-theme-gpui supports 1.x. Needs Rust 1.100+.
+- Judge settings (`[judge]` in config) are read live and must never enter the event log (they can hold an API key).
