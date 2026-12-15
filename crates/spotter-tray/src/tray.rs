@@ -19,6 +19,7 @@ enum Action {
     Primary,
     Pause,
     Open,
+    Settings,
     End,
     Quit,
 }
@@ -29,6 +30,7 @@ struct Tray {
     primary: MenuItem,
     pause: MenuItem,
     open: MenuItem,
+    settings: MenuItem,
     end: MenuItem,
     quit: MenuItem,
     latest: Option<Followed>,
@@ -84,6 +86,7 @@ impl Tray {
         let primary = MenuItem::new("Open Spotter…", true, None);
         let pause = MenuItem::new("Pause", false, None);
         let open = MenuItem::new("Open Spotter", true, None);
+        let settings = MenuItem::new("Settings…", true, None);
         let end = MenuItem::new("End session", false, None);
         let quit = MenuItem::new("Quit menu bar item", true, None);
         let menu = Menu::new();
@@ -94,6 +97,7 @@ impl Tray {
             &pause,
             &PredefinedMenuItem::separator(),
             &open,
+            &settings,
             &end,
             &PredefinedMenuItem::separator(),
             &quit,
@@ -105,7 +109,7 @@ impl Tray {
             .with_title("Spotter")
             .build()
             .expect("create the menu bar item");
-        Tray { icon, headline, primary, pause, open, end, quit, latest: None, shown: None }
+        Tray { icon, headline, primary, pause, open, settings, end, quit, latest: None, shown: None }
     }
 
     fn live(&self) -> Option<&Live> {
@@ -167,6 +171,7 @@ impl Tray {
             (&self.primary, Action::Primary),
             (&self.pause, Action::Pause),
             (&self.open, Action::Open),
+            (&self.settings, Action::Settings),
             (&self.end, Action::End),
             (&self.quit, Action::Quit),
         ]
@@ -183,6 +188,7 @@ impl Tray {
         std::thread::spawn(move || {
             let result = match action {
                 Action::Open => spotter_client::open_window(None),
+                Action::Settings => spotter_client::open_settings(None),
                 Action::Primary | Action::Pause if open_instead => spotter_client::open_window(None),
                 Action::Primary => request(|c| c.next()),
                 Action::Pause if paused => request(|c| c.resume()),

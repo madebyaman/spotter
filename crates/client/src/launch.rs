@@ -9,12 +9,22 @@ const UI: &str = "spotter-ui";
 /// `cargo build` both lay them out), else from `PATH`. `socket` is passed on as
 /// `SPOTTER_SOCKET` when given.
 pub fn open_window(socket: Option<&Path>) -> Result<(), String> {
+    launch(socket, &[])
+}
+
+/// Launch `spotter-ui --settings`: the settings window on its own.
+pub fn open_settings(socket: Option<&Path>) -> Result<(), String> {
+    launch(socket, &["--settings"])
+}
+
+fn launch(socket: Option<&Path>, args: &[&str]) -> Result<(), String> {
     let beside = std::env::current_exe().map(|exe| exe.with_file_name(UI));
     let program = match beside {
         Ok(path) if path.is_file() => path,
         _ => PathBuf::from(UI),
     };
     let mut command = Command::new(&program);
+    command.args(args);
     if let Some(socket) = socket {
         command.env("SPOTTER_SOCKET", socket);
     }

@@ -65,6 +65,8 @@ enum Cmd {
     End,
     /// Open the Spotter window (spotter-ui)
     Open,
+    /// Open the settings window: session defaults and the AI judge
+    Settings,
     /// Stream a status line for a bar: plain text, or Waybar JSON with --waybar
     Bar {
         /// Print Waybar custom-module JSON (`"return-type": "json"`)
@@ -105,6 +107,9 @@ fn run(cli: Cli) -> Result<()> {
     let socket = cli.socket.clone().unwrap_or_else(spotter_core::paths::socket_file);
     match cli.command {
         Some(Cmd::Open) => return open(cli.socket.as_deref()),
+        Some(Cmd::Settings) => {
+            return spotter_client::open_settings(cli.socket.as_deref()).map_err(anyhow::Error::msg);
+        }
         Some(Cmd::Bar { waybar }) => return bar(socket, waybar),
         Some(Cmd::Click { action }) => return click(&socket, cli.socket.as_deref(), action),
         _ => {}
@@ -142,7 +147,9 @@ fn run(cli: Cli) -> Result<()> {
             let secs = |d: Option<std::time::Duration>| d.map(|d| d.as_secs());
             print_status(&client.set_durations(secs(work), secs(break_))?)
         }
-        Cmd::Open | Cmd::Bar { .. } | Cmd::Click { .. } => unreachable!("handled before connecting"),
+        Cmd::Open | Cmd::Settings | Cmd::Bar { .. } | Cmd::Click { .. } => {
+            unreachable!("handled before connecting")
+        }
     }
     Ok(())
 }
@@ -230,6 +237,19 @@ fn print_status(snap: &Snapshot) {
     }
     if s.ending && snap.phase == Phase::CycleReview {
         println!("  Ending: the debrief comes after this review.");
+    }
+    if let Some(judge) = &snap.judge {
+        match &judge.verdict {
+            Some(v) => {
+                let at = v.at.with_timezone(&Local).format("%H:%M");
+                println!("  Judge ({at}): {}. {}", v.status, v.message);
+            }
+            None if judge.checking => println!("  Judge: checking in…"),
+            None => {}
+        }
+        if let Some(error) = &judge.error {
+            println!("  Judge: {error}");
+        }
     }
     if !s.questions.is_empty() {
         println!();

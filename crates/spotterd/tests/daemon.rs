@@ -189,3 +189,90 @@ fn bad_config_fails_start_without_breaking_the_daemon() {
     std::fs::write(&d.config, "").unwrap();
     assert_eq!(c.start(None).unwrap().phase, Phase::SessionPrep);
 }
+
+/// A one-route-per-path fake of an OpenAI-compatible server. Returns its base URL.
+fn fake_openai(routes: Vec<(&'static str, &'static str)>) -> String {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut first = String::new();
+            reader.read_line(&mut first).unwrap();
+            let path = first.split_whitespace().nth(1).unwrap_or_default().to_string();
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line.trim().is_empty() {
+                    break;
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let (status, reply) = routes
+                .iter()
+                .find(|(p, _)| *p == path)
+                .map_or(("404 Not Found", "{}"), |(_, reply)| ("200 OK", *reply));
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}",
+                reply.len()
+            )
+            .unwrap();
+        }
+    });
+    format!("http://{addr}")
+}
+
+#[test]
+fn settings_round_trip_and_judge_check() {
+    use spotter_core::judge::JudgeConfig;
+
+    let d = TestDaemon::new();
+    std::fs::write(&d.config, "# mine\n[durations]\nwork = \"25m\"\n").unwrap();
+    let _rt = d.spawn();
+    let mut c = d.client();
+
+    let (mut settings, path) = c.settings().unwrap();
+    assert_eq!(path, d.config.display().to_string());
+    assert_eq!(settings.work_secs, 25 * 60);
+    assert!(!settings.judge.enabled);
+
+    // A judge that can't be reached is refused when checked, but saving doesn't need it.
+    let server = fake_openai(vec![("/v1/models", r#"{"data":[{"id":"llama3.2:latest"},{"id":"qwen3:8b"}]}"#)]);
+    let judge = JudgeConfig { enabled: true, endpoint: server.clone(), ..JudgeConfig::default() };
+    let (ok, message) = c.check_judge(judge.clone()).unwrap();
+    assert!(ok, "{message}");
+    assert!(message.contains("llama3.2 is available"), "{message}");
+    let (ok, message) = c.check_judge(JudgeConfig { model: "mistral".into(), ..judge.clone() }).unwrap();
+    assert!(!ok && message.contains("Available: llama3.2:latest, qwen3:8b"), "{message}");
+    let (ok, message) =
+        c.check_judge(JudgeConfig { endpoint: "http://127.0.0.1:9".into(), ..judge.clone() }).unwrap();
+    assert!(!ok && message.contains("can't reach"), "{message}");
+
+    settings.judge = JudgeConfig { api_key: Some("sk-test".into()), ..judge };
+    settings.default_cycles = Some(4);
+    let (saved, _) = c.set_settings(settings.clone()).unwrap();
+    assert_eq!(saved, settings);
+    let text = std::fs::read_to_string(&d.config).unwrap();
+    assert!(text.starts_with("# mine"), "{text}");
+    assert!(text.contains("api_key = \"sk-test\""), "{text}");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&d.config).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "a file with a key is private");
+    }
+    assert_eq!(c.settings().unwrap().0, settings);
+    assert_eq!(c.start(None).unwrap().session.unwrap().planned_cycles, Some(4), "next session uses them");
+
+    // Invalid settings are refused and the file is left alone.
+    settings.judge.endpoint = "localhost".into();
+    assert!(matches!(c.set_settings(settings), Err(ClientError::Daemon(m)) if m.contains("endpoint")));
+    assert_eq!(std::fs::read_to_string(&d.config).unwrap(), text);
+}

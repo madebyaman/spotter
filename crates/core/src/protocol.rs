@@ -10,7 +10,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{QuestionKind, QuestionSet};
+use crate::config::{QuestionKind, QuestionSet, Settings};
+use crate::judge::{JudgeConfig, JudgeView};
 use crate::state::{Event, Phase, State, TimerKind, Timestamp};
 
 /// Bumped on breaking changes to the wire format. Sent in every snapshot.
@@ -42,6 +43,14 @@ pub enum Request {
     },
     End,
     Subscribe,
+    /// The config file's settings (session defaults and the judge). Answered with `settings`.
+    GetSettings,
+    /// Write these settings into the config file, keeping the rest of it. Answered with
+    /// `settings`. Session defaults apply to the next session, the judge to its next check.
+    SetSettings { settings: Settings },
+    /// Try a judge config without saving it: reach the server and look for the model.
+    /// Answered with `judge_check`.
+    CheckJudge { judge: JudgeConfig },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +61,10 @@ pub enum Response {
     Error { message: String },
     /// Pushed to subscribers: what happened and the state afterwards.
     Update { events: Vec<Event>, snapshot: Snapshot },
+    /// To `get_settings` and `set_settings`. `config_path` is the file they live in.
+    Settings { settings: Settings, config_path: String },
+    /// To `check_judge`: whether the server answered and has the model, in words.
+    JudgeCheck { ok: bool, message: String },
 }
 
 /// Everything a client needs to render the current state.
@@ -62,6 +75,10 @@ pub struct Snapshot {
     pub now: Timestamp,
     pub phase: Phase,
     pub session: Option<SessionView>,
+    /// The AI judge on the current cycle: while working and during its review, when the
+    /// judge is on or has said something. Filled in by the daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub judge: Option<Box<JudgeView>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,6 +168,6 @@ impl Snapshot {
                 questions,
             }
         });
-        Snapshot { protocol: PROTOCOL_VERSION, now, phase: state.phase(), session }
+        Snapshot { protocol: PROTOCOL_VERSION, now, phase: state.phase(), session, judge: None }
     }
 }

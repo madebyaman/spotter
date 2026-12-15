@@ -3,14 +3,19 @@
 //! `events` is the append-only source of truth: the open session is restored by replaying
 //! it. `sessions`, `cycles` and `answers` are projections kept up to date in the same
 //! transaction, so they're easy to query (stats, history, the future AI features).
+//!
+//! `activity` (which window was in front while working, when the judge is on) and
+//! `verdicts` (what the judge said) sit beside them; they aren't events, so replay never
+//! touches them.
 
 use std::path::Path;
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
-use spotter_core::state::{Event, EventKind};
+use spotter_core::judge::{Span, VerdictView};
+use spotter_core::state::{Event, EventKind, Timestamp};
 
-const SCHEMA_VERSION: i32 = 1;
+const SCHEMA_VERSION: i32 = 2;
 
 const SCHEMA_V1: &str = r#"
 CREATE TABLE sessions (
@@ -61,6 +66,28 @@ CREATE TABLE events (
 CREATE INDEX events_by_session ON events(session_id, id);
 "#;
 
+const SCHEMA_V2: &str = r#"
+CREATE TABLE activity (
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    cycle      INTEGER NOT NULL,
+    app        TEXT NOT NULL,
+    title      TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    ended_at   TEXT NOT NULL
+);
+CREATE INDEX activity_by_cycle ON activity(session_id, cycle, started_at);
+
+CREATE TABLE verdicts (
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    cycle      INTEGER NOT NULL,
+    at         TEXT NOT NULL,
+    status     TEXT NOT NULL,                          -- on_track | stuck | distracted
+    message    TEXT NOT NULL,
+    reason     TEXT NOT NULL
+);
+CREATE INDEX verdicts_by_cycle ON verdicts(session_id, cycle, at);
+"#;
+
 pub struct Store {
     conn: Connection,
 }
@@ -89,6 +116,10 @@ impl Store {
         if version < 1 {
             conn.execute_batch(SCHEMA_V1)?;
             conn.pragma_update(None, "user_version", 1)?;
+        }
+        if version < 2 {
+            conn.execute_batch(SCHEMA_V2)?;
+            conn.pragma_update(None, "user_version", 2)?;
         }
         Ok(Store { conn })
     }
@@ -125,9 +156,72 @@ impl Store {
         rows.map(|payload| Ok(serde_json::from_str(&payload?)?)).collect()
     }
 
+    /// Record a stretch of time with one window in front.
+    pub fn add_span(&self, session_id: &str, cycle: u32, span: &Span) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO activity (session_id, cycle, app, title, started_at, ended_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![session_id, cycle, span.app, span.title, span.start.to_rfc3339(), span.end.to_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    pub fn spans(&self, session_id: &str, cycle: u32) -> Result<Vec<Span>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT app, title, started_at, ended_at FROM activity
+             WHERE session_id = ?1 AND cycle = ?2 ORDER BY started_at",
+        )?;
+        let rows = stmt.query_map(params![session_id, cycle], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?))
+        })?;
+        rows.map(|row| {
+            let (app, title, start, end) = row?;
+            Ok(Span { app, title, start: parse_ts(&start)?, end: parse_ts(&end)? })
+        })
+        .collect()
+    }
+
+    pub fn add_verdict(&self, session_id: &str, cycle: u32, verdict: &VerdictView) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO verdicts (session_id, cycle, at, status, message, reason) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                session_id,
+                cycle,
+                verdict.at.to_rfc3339(),
+                serde_json::to_value(verdict.status)?.as_str().unwrap_or_default(),
+                verdict.message,
+                verdict.reason
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn verdicts(&self, session_id: &str, cycle: u32) -> Result<Vec<VerdictView>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT at, status, message, reason FROM verdicts WHERE session_id = ?1 AND cycle = ?2 ORDER BY at",
+        )?;
+        let rows = stmt.query_map(params![session_id, cycle], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?))
+        })?;
+        rows.map(|row| {
+            let (at, status, message, reason) = row?;
+            Ok(VerdictView {
+                at: parse_ts(&at)?,
+                status: serde_json::from_value(serde_json::Value::String(status))?,
+                message,
+                reason,
+            })
+        })
+        .collect()
+    }
+
     pub fn connection(&self) -> &Connection {
         &self.conn
     }
+}
+
+fn parse_ts(text: &str) -> Result<Timestamp> {
+    Ok(chrono::DateTime::parse_from_rfc3339(text)?.with_timezone(&chrono::Utc))
 }
 
 fn ts(event: &Event) -> String {

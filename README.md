@@ -9,7 +9,7 @@ A background daemon keeps the state and the timers and stores everything in SQLi
 |------------------|----------------------------------------------------------------------------------------------|
 | `spotter-core`   | Config, state machine, wire protocol. Pure: no I/O, no async, time passed in. All the logic and most tests live here. |
 | `spotter-client` | Blocking `std` client for the socket (request/response and subscriptions). Executor-agnostic, for the CLI and the future GPUI app. |
-| `spotterd`       | tokio daemon: an actor that owns the state and the SQLite store, plus the Unix socket server.        |
+| `spotterd`       | tokio daemon: an actor that owns the state and the SQLite store, plus the Unix socket server. Also runs the AI judge. |
 | `spot`           | CLI.                                                                                          |
 | `spotter-tray`   | macOS menu bar item: countdown and cycle, an orange dot in overtime, a menu to move on/pause (or open the window when a form is next). |
 | `spotter-ui`     | GPUI window (`spot open`): the current questions as a form, a countdown while working or on break. Built on gpui-kit, themed from the live OS theme by native-theme-gpui (macOS, GNOME/Adwaita, KDE/Breeze; follows light/dark). Wayland app_id `spotter`. |
@@ -31,6 +31,7 @@ spot durations --work 50m --break 10m   # this session's lengths, from the next 
 spot end                   # wrap up (working → review → debrief)
 spot watch                 # follow events live (rings the bell on time-up)
 spot open                  # the window
+spot settings              # session defaults and the AI judge
 spot bar [--waybar]        # status line for a bar (streams; see below)
 spot click next|pause      # one-click controls; opens the window instead when a form is next
 spot status --json         # e.g. for a Waybar custom module
@@ -43,6 +44,37 @@ break timer starts only after the review.
 Building `spotter-ui` needs Rust 1.100+ (native-theme-gpui's MSRV). gpui-kit stays on 0.13 until
 native-theme-gpui supports 1.x. On Fedora, GPUI needs the usual build deps (`libxkbcommon-devel`,
 `wayland-devel`, `vulkan-loader-devel`, `fontconfig-devel`, ...).
+
+## AI judge
+
+Optional, off until you turn it on. During a work cycle, Spotter notes the app and window title in front
+every 5 seconds. Every few minutes of work (5 by default; pauses don't count), it folds the latest stretch
+into a short table (app, title, minutes) and sends it, with your session and cycle prep answers, to an
+OpenAI-compatible server. The model answers with a JSON-schema verdict, `on_track`, `stuck` or
+`distracted`, plus a short note: cheering you on, calling out the distraction by name, or suggesting a
+way to get unstuck. The note shows as a desktop notification and in the window (`spot status` too).
+
+Nothing is sampled on breaks, during prep or review, while paused, or with the judge off. Activity and
+verdicts stay in the local database (`activity` and `verdicts` tables); the server only sees each
+check-in's summary.
+
+Set it up in the settings window (`spot settings`; on macOS Spotter → Settings…, ⌘,; on Linux the
+Preferences button, Ctrl+,) or in `config.toml`:
+
+```toml
+[judge]
+enabled = true
+endpoint = "http://localhost:11434/v1"   # Ollama; any OpenAI-compatible server works
+model = "llama3.2"
+# api_key = "..."                        # sent as a bearer token, if set
+interval = "5m"
+notify = true
+```
+
+For Ollama: `ollama pull llama3.2` (or any model that follows JSON schemas well), then "Test
+Connection" in the settings. Seeing the window needs **Hyprland** on Linux (spotterd asks its socket;
+as a systemd service it finds the running instance on its own) or, on **macOS**, permission for spotterd
+(or the terminal running it) to control System Events, plus Accessibility for window titles.
 
 ## Status bars
 
@@ -78,7 +110,7 @@ Classes: the phase (`idle`, `session_prep`, `cycle_prep`, `working`, `cycle_revi
 
 | what   | default                                    | override         |
 |--------|--------------------------------------------|------------------|
-| config | `~/.config/spotter/config.toml` (written with defaults on first run; changes apply to the next session) | `SPOTTER_CONFIG` |
+| config | `~/.config/spotter/config.toml` (written with defaults on first run; changes apply to the next session, `[judge]` to its next check; the settings window edits it in place, comments kept) | `SPOTTER_CONFIG` |
 | data   | `~/.local/share/spotter/spotter.db`        | `SPOTTER_DB`     |
 | socket | `$XDG_RUNTIME_DIR/spotter/spotter.sock`, else `~/.local/state/spotter/spotter.sock` | `SPOTTER_SOCKET` |
 
@@ -90,12 +122,15 @@ Newline-delimited JSON over the socket, one response per request:
 {"cmd":"start","cycles":6}     {"cmd":"answer","question_id":"goal","value":"..."}
 {"cmd":"next"}  {"cmd":"pause"}  {"cmd":"resume"}  {"cmd":"set_cycles","cycles":null}  {"cmd":"end"}
 {"cmd":"status"}               {"cmd":"subscribe"}
+{"cmd":"get_settings"}         {"cmd":"set_settings","settings":{...}}    {"cmd":"check_judge","judge":{...}}
 ```
 
 Responses are `{"type":"ok","snapshot":{...}}` or `{"type":"error","message":"..."}`. After `subscribe`, the
 connection also receives `{"type":"update","events":[...],"snapshot":{...}}` on every change.
-The snapshot carries the phase, the current questions with their answers, `next_phase` and the timer's
-`ends_at`, so a UI renders it as-is and counts down locally.
+Settings requests answer `{"type":"settings","settings":{...},"config_path":"..."}`; `check_judge` answers
+`{"type":"judge_check","ok":true,"message":"..."}`. The snapshot carries the phase, the current questions with their answers, `next_phase` and the timer's
+`ends_at`, so a UI renders it as-is and counts down locally, and while working (or reviewing) with the judge
+on, `judge`: the latest verdict, whether a check is in flight, and the last error.
 
 ## Storage
 

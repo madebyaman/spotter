@@ -65,13 +65,27 @@ fn write_default_config(path: &Path) -> Result<()> {
         "# Spotter config. Every setting is optional; delete anything to get the default back.\n\
          # Changes apply to the next session started.\n\
          # Durations accept e.g. \"30m\", \"1h 15m\", \"90s\".\n\
-         # default_cycles = 6\n\n{}",
+         # default_cycles = 6\n\n{}\n{JUDGE_EXAMPLE}",
         Config::default().to_toml()
     );
     std::fs::write(path, text).with_context(|| format!("writing default config to {}", path.display()))?;
     tracing::info!(path = %path.display(), "wrote default config");
     Ok(())
 }
+
+/// The judge, off by default; the settings window (or uncommenting this) turns it on.
+const JUDGE_EXAMPLE: &str = "\
+# AI judge: every `interval` of work, the windows you had in front (app, title, minutes)
+# go with your session and cycle answers to an OpenAI-compatible server, which says
+# whether you're on track, stuck or distracted. Off unless enabled.
+# [judge]
+# enabled = true
+# endpoint = \"http://localhost:11434/v1\"   # Ollama
+# model = \"llama3.2\"
+# api_key = \"...\"                          # if the server needs one
+# interval = \"5m\"
+# notify = true
+";
 
 async fn shutdown_signal() {
     use tokio::signal::unix::{SignalKind, signal};

@@ -16,10 +16,12 @@
 //! exact state by replaying the open session's events.
 
 pub mod config;
+pub mod judge;
 pub mod paths;
 pub mod protocol;
 pub mod state;
 
-pub use config::{Config, Question, QuestionKind, QuestionSet};
+pub use config::{Config, Question, QuestionKind, QuestionSet, Settings};
+pub use judge::JudgeConfig;
 pub use protocol::{Request, Response, Snapshot};
 pub use state::{Command, Event, EventKind, Phase, State, TimerKind, TransitionError};

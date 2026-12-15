@@ -16,12 +16,14 @@ pub mod follow;
 pub mod launch;
 
 pub use follow::{Followed, Live, follow};
-pub use launch::open_window;
+pub use launch::{open_settings, open_window};
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 
+pub use spotter_core::config::Settings;
+pub use spotter_core::judge::JudgeConfig;
 pub use spotter_core::protocol::{Request, Response, Snapshot};
 use spotter_core::state::Event;
 
@@ -65,11 +67,45 @@ impl Client {
     /// Send any request and wait for its response. Daemon-side errors become
     /// [`ClientError::Daemon`].
     pub fn request(&mut self, request: &Request) -> Result<Snapshot> {
+        match self.call(request)? {
+            Response::Ok { snapshot } => Ok(snapshot),
+            other => Err(ClientError::Protocol(format!("expected a snapshot, got {other:?}"))),
+        }
+    }
+
+    /// Send any request and return its response as it came; daemon-side errors become
+    /// [`ClientError::Daemon`].
+    pub fn call(&mut self, request: &Request) -> Result<Response> {
         self.send(request)?;
         match self.read()? {
-            Response::Ok { snapshot } => Ok(snapshot),
             Response::Error { message } => Err(ClientError::Daemon(message)),
             Response::Update { .. } => Err(ClientError::Protocol("update before response".into())),
+            response => Ok(response),
+        }
+    }
+
+    /// The config file's settings, and the file's path.
+    pub fn settings(&mut self) -> Result<(Settings, String)> {
+        self.settings_reply(&Request::GetSettings)
+    }
+
+    /// Save settings into the config file; returns them as saved.
+    pub fn set_settings(&mut self, settings: Settings) -> Result<(Settings, String)> {
+        self.settings_reply(&Request::SetSettings { settings })
+    }
+
+    fn settings_reply(&mut self, request: &Request) -> Result<(Settings, String)> {
+        match self.call(request)? {
+            Response::Settings { settings, config_path } => Ok((settings, config_path)),
+            other => Err(ClientError::Protocol(format!("expected settings, got {other:?}"))),
+        }
+    }
+
+    /// Try a judge config without saving it: `(reachable with the model, what happened)`.
+    pub fn check_judge(&mut self, judge: JudgeConfig) -> Result<(bool, String)> {
+        match self.call(&Request::CheckJudge { judge })? {
+            Response::JudgeCheck { ok, message } => Ok((ok, message)),
+            other => Err(ClientError::Protocol(format!("expected a judge check, got {other:?}"))),
         }
     }
 

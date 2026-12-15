@@ -7,20 +7,21 @@ use std::time::Duration;
 
 use futures::StreamExt as _;
 use gpui_kit::component::accordion::Accordion;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui_kit::component::button::Button;
+use gpui_kit::component::input::{InputState, Textarea, TextareaState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::select::{SearchableVec, Select, SelectState};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, IndexPath, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, IndexPath, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use native_theme_gpui::{ActiveNativeTheme as _, geometry};
 use spotter_client::{Followed, Live, Request, Snapshot};
 use spotter_core::config::{QuestionKind, QuestionSet};
+use spotter_core::judge::{JudgeView, Status};
 use spotter_core::protocol::{QuestionView, SessionView, TimerView};
 use spotter_core::state::{Phase, TimerKind};
 
-use crate::link;
+use crate::{link, settings, widgets};
 
 type Choices = SearchableVec<SharedString>;
 
@@ -308,6 +309,7 @@ impl Render for SpotterWindow {
             .p_5()
             .gap_4()
             .overflow_y_scroll()
+            .when(cfg!(not(target_os = "macos")), |this| this.child(self.render_toolbar(cx)))
             .child(body)
             .when_some(self.error.clone(), |this, error| {
                 this.child(Label::new(error).text_color(cx.theme().danger))
@@ -316,6 +318,15 @@ impl Render for SpotterWindow {
 }
 
 impl SpotterWindow {
+    /// Linux only: on macOS, settings live in the menu bar (Spotter → Settings…, ⌘,).
+    fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        h_flex().justify_end().child(
+            widgets::button("preferences", settings::TITLE, false, false, cx)
+                .tooltip("Ctrl+,")
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::OpenSettings), cx)),
+        )
+    }
+
     fn render_snapshot(&self, live: &Live, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let snapshot = &live.snapshot;
         let Some(session) = &snapshot.session else {
@@ -342,6 +353,10 @@ impl SpotterWindow {
 
         if let Some(timer) = &session.timer {
             page = page.child(self.render_timer(live, timer, cx));
+        }
+
+        if let Some(judge) = &snapshot.judge {
+            page = page.child(render_judge(judge, snapshot.now, cx));
         }
 
         if let Some(settings) = &self.settings {
@@ -398,10 +413,7 @@ impl SpotterWindow {
 
     /// A labelled one-line field, sized like the platform's.
     fn labelled_input(label: &'static str, state: &Entity<InputState>, cx: &App) -> Div {
-        let native = cx.native_theme().and_then(|t| t.resolved(cx));
-        v_flex().gap_1p5().child(Label::new(label)).child(
-            Input::new(state).when_some(native.and_then(|r| geometry::input(r).ok()), |i, s| i.refine_style(&s)),
-        )
+        v_flex().gap_1p5().child(Label::new(label)).child(widgets::input(state, cx))
     }
 
     fn render_cycles(&self, settings: &Settings, cx: &App) -> impl IntoElement + use<> {
@@ -477,21 +489,43 @@ impl SpotterWindow {
         cx: &Context<Self>,
         on_click: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> Button {
-        let label = SharedString::from(label.to_string());
-        let native = cx
-            .native_theme()
-            .and_then(|t| t.resolved(cx))
-            .and_then(|r| Some((geometry::button(r).ok()?, geometry::button_label(r).ok()?)));
-        let button = Button::new(id).when(primary, |b| b.primary()).disabled(self.busy);
-        let button = match native {
-            Some((body, text)) => button
-                .refine_style(&body)
-                .child(div().whitespace_nowrap().refine_style(&text).child(label.clone()))
-                .accessibility_label(label),
-            None => button.label(label),
-        };
-        button.on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
+        widgets::button(id, label, primary, self.busy, cx)
+            .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
     }
+}
+
+/// The judge's latest word on this cycle, in the platform's grouped box.
+fn render_judge(judge: &JudgeView, now: chrono::DateTime<chrono::Utc>, cx: &App) -> impl IntoElement + use<> {
+    let muted = cx.theme().muted_foreground;
+    let mut card = widgets::card(cx).px_3().py_2p5().gap_1();
+    match &judge.verdict {
+        Some(v) => {
+            let color = match v.status {
+                Status::OnTrack => cx.theme().success,
+                Status::Stuck => cx.theme().warning,
+                Status::Distracted => cx.theme().danger,
+            };
+            let mins = (now - v.at).num_minutes();
+            let ago = if mins < 1 { "just now".to_string() } else { format!("{mins} min ago") };
+            card = card
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(Label::new(v.status.label()).font_semibold().text_color(color))
+                        .child(Label::new(ago).text_sm().text_color(muted)),
+                )
+                .child(Label::new(v.message.clone()));
+        }
+        None if judge.checking => card = card.child(Label::new("Checking in…").text_color(muted)),
+        None if judge.error.is_none() => {
+            card = card.child(Label::new("The AI judge will check in during this cycle.").text_color(muted))
+        }
+        None => {}
+    }
+    if let Some(error) = &judge.error {
+        card = card.child(Label::new(format!("AI judge: {error}")).text_sm().text_color(cx.theme().warning));
+    }
+    card
 }
 
 /// What the end button does here, as its label (`None` where it isn't offered). Follows the

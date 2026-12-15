@@ -254,3 +254,102 @@ impl Default for Questions {
         }
     }
 }
+
+/// What the settings window edits: the session defaults and the judge. Changes apply to
+/// the next session (durations, cycles) or the next check (judge).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settings {
+    pub default_cycles: Option<u32>,
+    pub work_secs: u64,
+    pub break_secs: u64,
+    pub judge: crate::judge::JudgeConfig,
+}
+
+impl Settings {
+    pub fn of(config: &Config, judge: crate::judge::JudgeConfig) -> Settings {
+        Settings {
+            default_cycles: config.default_cycles,
+            work_secs: config.durations.work.as_secs(),
+            break_secs: config.durations.break_.as_secs(),
+            judge,
+        }
+    }
+
+    /// Read both from a config file's text.
+    pub fn parse(text: &str) -> Result<Settings, ConfigError> {
+        Ok(Settings::of(&Config::parse(text)?, crate::judge::JudgeConfig::parse(text)?))
+    }
+
+    /// `text` (a config file) with these settings written into it. Everything else in the
+    /// file, comments and questions included, is kept as it was. Fails, changing nothing,
+    /// if the result wouldn't load.
+    pub fn write_into(&self, text: &str) -> Result<String, ConfigError> {
+        use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
+
+        /// Set `key`, keeping the comment and spacing around an existing value.
+        fn set(table: &mut dyn TableLike, key: &str, new: impl Into<Value>) {
+            let mut new: Value = new.into();
+            if let Some(old) = table.get(key).and_then(Item::as_value) {
+                *new.decor_mut() = old.decor().clone();
+            }
+            table.insert(key, Item::Value(new));
+        }
+
+        let mut doc: DocumentMut = text
+            .parse()
+            .map_err(|e: toml_edit::TomlError| ConfigError::Invalid(format!("the config file doesn't parse: {e}")))?;
+        let human = |secs: u64| humantime::format_duration(Duration::from_secs(secs)).to_string();
+        let table = |doc: &mut DocumentMut, name: &str| -> Result<(), ConfigError> {
+            let item = doc.entry(name).or_insert(Item::Table(Table::new()));
+            if let Some(inline) = item.as_inline_table().cloned() {
+                *item = Item::Table(inline.into_table());
+            }
+            if !item.is_table() {
+                return Err(ConfigError::Invalid(format!("`{name}` in the config file isn't a table")));
+            }
+            Ok(())
+        };
+
+        match self.default_cycles {
+            Some(n) if !doc.contains_key("default_cycles") => {
+                // A new root key goes above every table, so above the comment that opens
+                // the file (stored on the first table): move that comment up onto it.
+                let header = doc
+                    .iter_mut()
+                    .find_map(|(_, item)| item.as_table_mut())
+                    .map(|first| std::mem::replace(first.decor_mut(), toml_edit::Decor::new("\n", "")));
+                set(doc.as_table_mut(), "default_cycles", i64::from(n));
+                if let (Some(header), Some(mut key)) = (header, doc.key_mut("default_cycles")) {
+                    *key.leaf_decor_mut() = toml_edit::Decor::new(header.prefix().cloned().unwrap_or_default(), "");
+                }
+            }
+            Some(n) => set(doc.as_table_mut(), "default_cycles", i64::from(n)),
+            None => {
+                doc.remove("default_cycles");
+            }
+        }
+        table(&mut doc, "durations")?;
+        let durations = doc["durations"].as_table_mut().expect("made a table above");
+        set(durations, "work", human(self.work_secs));
+        set(durations, "break", human(self.break_secs));
+
+        let j = &self.judge;
+        table(&mut doc, "judge")?;
+        let judge = doc["judge"].as_table_mut().expect("made a table above");
+        set(judge, "enabled", j.enabled);
+        set(judge, "endpoint", j.endpoint.trim());
+        set(judge, "model", j.model.trim());
+        match j.api_key() {
+            Some(key) => set(judge, "api_key", key),
+            None => {
+                judge.remove("api_key");
+            }
+        }
+        set(judge, "interval", human(j.interval.as_secs()));
+        set(judge, "notify", j.notify);
+
+        let out = doc.to_string();
+        Settings::parse(&out)?;
+        Ok(out)
+    }
+}
