@@ -345,7 +345,7 @@ impl SpotterWindow {
         }
 
         if let Some(settings) = &self.settings {
-            page = page.child(self.render_settings(settings, cx));
+            page = page.child(self.render_cycles(settings, cx));
         }
 
         if !self.fields.is_empty() {
@@ -359,6 +359,10 @@ impl SpotterWindow {
                 );
             }
             page = page.child(form);
+        }
+
+        if let Some(settings) = &self.settings {
+            page = page.child(self.render_advanced(settings, cx));
         }
 
         let next = match session.next_phase {
@@ -384,39 +388,46 @@ impl SpotterWindow {
                     this.child(self.button("submit", "Submit", false, cx, |this, cx| this.submit(false, cx)))
                 }),
         };
+        // Ending early, kept apart from the buttons that move on.
+        let actions = actions.when_some(end_label(snapshot.phase, session), |row, label| {
+            row.child(div().flex_1())
+                .child(self.button("end", label, false, cx, |this, cx| this.send(vec![Request::End], cx)))
+        });
         page.child(actions)
     }
 
-    fn render_settings(&self, settings: &Settings, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// A labelled one-line field, sized like the platform's.
+    fn labelled_input(label: &'static str, state: &Entity<InputState>, cx: &App) -> Div {
         let native = cx.native_theme().and_then(|t| t.resolved(cx));
-        let input = |state: &Entity<InputState>| {
-            Input::new(state).when_some(native.and_then(|r| geometry::input(r).ok()), |i, s| i.refine_style(&s))
-        };
-        let labelled = |label: &'static str, state: &Entity<InputState>| {
-            v_flex().gap_1p5().child(Label::new(label)).child(input(state))
-        };
+        v_flex().gap_1p5().child(Label::new(label)).child(
+            Input::new(state).when_some(native.and_then(|r| geometry::input(r).ok()), |i, s| i.refine_style(&s)),
+        )
+    }
+
+    fn render_cycles(&self, settings: &Settings, cx: &App) -> impl IntoElement + use<> {
+        Self::labelled_input("How many cycles?", &settings.cycles, cx)
+    }
+
+    /// Work and break lengths, folded away at the end of the form.
+    fn render_advanced(&self, settings: &Settings, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let open = settings.advanced_open;
-        v_flex()
-            .gap_3()
-            .child(labelled("How many cycles?", &settings.cycles))
-            .child(
-                Accordion::new("advanced")
-                    .item(|item| {
-                        item.title(Label::new("Advanced settings")).open(open).child(
-                            h_flex()
-                                .gap_3()
-                                .p_2()
-                                .child(labelled("Work (minutes)", &settings.work_min).flex_1())
-                                .child(labelled("Break (minutes)", &settings.break_min).flex_1()),
-                        )
-                    })
-                    .on_toggle_click(cx.listener(|this, open: &[usize], _, cx| {
-                        if let Some(settings) = &mut this.settings {
-                            settings.advanced_open = !open.is_empty();
-                            cx.notify();
-                        }
-                    })),
-            )
+        let (work, break_) = (
+            Self::labelled_input("Work (minutes)", &settings.work_min, cx).flex_1(),
+            Self::labelled_input("Break (minutes)", &settings.break_min, cx).flex_1(),
+        );
+        Accordion::new("advanced")
+            .bordered(false)
+            .item(|item| {
+                item.title(Label::new("Advanced settings"))
+                    .open(open)
+                    .child(h_flex().gap_3().py_2().child(work).child(break_))
+            })
+            .on_toggle_click(cx.listener(|this, open: &[usize], _, cx| {
+                if let Some(settings) = &mut this.settings {
+                    settings.advanced_open = !open.is_empty();
+                    cx.notify();
+                }
+            }))
     }
 
     fn render_timer(&self, live: &Live, timer: &TimerView, cx: &App) -> impl IntoElement + use<> {
@@ -481,6 +492,21 @@ impl SpotterWindow {
         };
         button.on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
     }
+}
+
+/// What the end button does here, as its label (`None` where it isn't offered). Follows the
+/// state machine's rules for `end`.
+fn end_label(phase: Phase, s: &SessionView) -> Option<&'static str> {
+    Some(match phase {
+        Phase::Idle | Phase::SessionDebrief => return None,
+        // Nothing done yet: no debrief, the session is dropped.
+        Phase::SessionPrep => "Abandon session",
+        Phase::CyclePrep if s.completed_cycles == 0 => "Abandon session",
+        Phase::CycleReview if s.ending => "Skip to debrief",
+        Phase::CycleReview => "End after this review",
+        Phase::Working => "End session (review first)",
+        Phase::CyclePrep | Phase::Break => "End session",
+    })
 }
 
 fn headline(phase: Phase, s: &SessionView) -> String {
