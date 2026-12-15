@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/client", "crates/spotterd", "crates/spot"]
+members = ["crates/core", "crates/client", "crates/spotterd", "crates/spot", "crates/spotter-ui", "crates/spotter-tray"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,6 +13,12 @@ spotter-client = { path = "crates/client" }
 anyhow = "1"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
+futures = "0.3"
+# GPUI + components. 0.13 rather than 1.x: native-theme-gpui 0.8 supports 0.13 only.
+gpui-kit = "0.13"
+# Maps the live OS theme (macOS, GNOME/Adwaita, KDE/Breeze) onto gpui-component.
+native-theme-gpui = { version = "0.8", features = ["native", "watch"] }
+humantime = "2"
 humantime-serde = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }

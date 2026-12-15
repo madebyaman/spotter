@@ -11,11 +11,14 @@ A background daemon keeps the state and the timers and stores everything in SQLi
 | `spotter-client` | Blocking `std` client for the socket (request/response and subscriptions). Executor-agnostic, for the CLI and the future GPUI app. |
 | `spotterd`       | tokio daemon: an actor that owns the state and the SQLite store, plus the Unix socket server.        |
 | `spot`           | CLI.                                                                                          |
+| `spotter-tray`   | macOS menu bar item: countdown and cycle, an orange dot in overtime, a menu to move on/pause (or open the window when a form is next). |
+| `spotter-ui`     | GPUI window (`spot open`): the current questions as a form, a countdown while working or on break. Built on gpui-kit, themed from the live OS theme by native-theme-gpui (macOS, GNOME/Adwaita, KDE/Breeze; follows light/dark). Wayland app_id `spotter`. |
 
 ## Usage
 
 ```sh
-cargo install --path crates/spotterd && cargo install --path crates/spot
+cargo install --path crates/spotterd && cargo install --path crates/spot && cargo install --path crates/spotter-ui
+cargo install --path crates/spotter-tray   # macOS only
 spotterd &                 # Fedora: see contrib/spotterd.service
 
 spot start --cycles 6      # or omit --cycles for an open-ended session
@@ -24,14 +27,52 @@ spot                       # status
 spot next                  # stop working / end the break / ...
 spot pause | spot resume
 spot cycles 4              # change the plan ("none" = open-ended)
+spot durations --work 50m --break 10m   # this session's lengths, from the next timer on
 spot end                   # wrap up (working → review → debrief)
 spot watch                 # follow events live (rings the bell on time-up)
+spot open                  # the window
+spot bar [--waybar]        # status line for a bar (streams; see below)
+spot click next|pause      # one-click controls; opens the window instead when a form is next
 spot status --json         # e.g. for a Waybar custom module
 ```
 
 **Timers never move you on.** When work time runs out, you get a `time_up` event and the cycle carries on
 in overtime until you run `spot next`. The same goes for breaks. Prep, review and debrief are untimed, and the
 break timer starts only after the review.
+
+Building `spotter-ui` needs Rust 1.100+ (native-theme-gpui's MSRV). gpui-kit stays on 0.13 until
+native-theme-gpui supports 1.x. On Fedora, GPUI needs the usual build deps (`libxkbcommon-devel`,
+`wayland-devel`, `vulkan-loader-devel`, `fontconfig-devel`, ...).
+
+## Status bars
+
+Both show the same line (`12:34 · 2/6`, `⏸ 12:34 · 2/6`, `Break 04:10`, `Review · 2/6`,
+`+03:12 · 2/6` in overtime). Clicks act while working or on break. During prep, review or
+debrief they open the window, because the next step there is a form.
+
+**Waybar** (Hyprland), a custom module:
+
+```jsonc
+"custom/spotter": {
+  "exec": "spot bar --waybar",
+  "return-type": "json",
+  "on-click": "spot open",
+  "on-click-middle": "spot click next",
+  "on-click-right": "spot click pause"
+}
+```
+
+```css
+#custom-spotter.overtime    { color: #ff9500; }
+#custom-spotter.paused      { opacity: 0.6; }
+#custom-spotter.needs-input { color: @accent_color; }
+#custom-spotter.idle, #custom-spotter.offline { opacity: 0.5; }
+```
+
+Classes: the phase (`idle`, `session_prep`, `cycle_prep`, `working`, `cycle_review`, `break`,
+`session_debrief`, `offline`) plus `overtime`, `paused` and `needs-input`.
+
+**macOS**: run `spotter-tray` (add it to Login Items to start it with the Mac).
 
 ## Files
 

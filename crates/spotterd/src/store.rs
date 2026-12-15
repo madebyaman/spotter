@@ -153,6 +153,16 @@ fn project(tx: &Transaction, session: &str, event: &Event) -> Result<()> {
         E::PlannedCyclesSet { planned_cycles } => {
             tx.execute("UPDATE sessions SET planned_cycles = ?2 WHERE id = ?1", params![session, planned_cycles])?;
         }
+        // Keep the session's config snapshot current; the config stores durations in
+        // humantime form ("25m"), so write them the same way.
+        E::DurationsSet { work_secs, break_secs } => {
+            let fmt = |secs: u64| humantime::format_duration(std::time::Duration::from_secs(secs)).to_string();
+            tx.execute(
+                "UPDATE sessions SET config = json_set(config, '$.durations.work', ?2, '$.durations.break', ?3)
+                 WHERE id = ?1",
+                params![session, fmt(*work_secs), fmt(*break_secs)],
+            )?;
+        }
         E::AnswerRecorded { set, cycle, question_id, prompt, value } => {
             tx.execute(
                 "INSERT INTO answers (session_id, question_set, cycle, question_id, prompt, value, answered_at)

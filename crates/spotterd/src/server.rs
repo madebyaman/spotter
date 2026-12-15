@@ -68,6 +68,7 @@ impl Daemon {
             Request::Pause => Command::Pause,
             Request::Resume => Command::Resume,
             Request::SetCycles { cycles } => Command::SetPlannedCycles(cycles),
+            Request::SetDurations { work_secs, break_secs } => Command::SetDurations { work_secs, break_secs },
             Request::End => Command::End,
         };
         let events = state::handle(&self.state, &command, Utc::now())?;

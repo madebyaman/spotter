@@ -32,6 +32,14 @@ pub enum Request {
     Resume,
     /// Change the planned number of cycles; `null` makes the session open-ended.
     SetCycles { cycles: Option<u32> },
+    /// Change this session's work and/or break length (seconds); an omitted one is kept.
+    /// Applies from the next timer started.
+    SetDurations {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        work_secs: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        break_secs: Option<u64>,
+    },
     End,
     Subscribe,
 }
@@ -68,6 +76,9 @@ pub struct SessionView {
     pub ending: bool,
     /// Where `next` goes from here (e.g. to label a button).
     pub next_phase: Phase,
+    /// This session's work and break lengths, for timers not yet started.
+    pub work_secs: u64,
+    pub break_secs: u64,
     pub timer: Option<TimerView>,
     /// The questions for the current phase (empty while working or on break).
     pub question_set: Option<QuestionSet>,
@@ -125,6 +136,8 @@ impl Snapshot {
                 completed_cycles: s.completed_cycles,
                 ending: s.ending,
                 next_phase: s.next_phase(),
+                work_secs: s.config.durations.work.as_secs(),
+                break_secs: s.config.durations.break_.as_secs(),
                 timer: s.timer.as_ref().map(|t| TimerView {
                     kind: t.kind,
                     started_at: t.started_at,

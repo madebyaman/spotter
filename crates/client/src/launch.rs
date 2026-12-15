@@ -1,0 +1,31 @@
+//! Start the Spotter window from another client (`spot open`, the bars).
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const UI: &str = "spotter-ui";
+
+/// Launch `spotter-ui` detached: from next to the running binary (as `cargo install` and
+/// `cargo build` both lay them out), else from `PATH`. `socket` is passed on as
+/// `SPOTTER_SOCKET` when given.
+pub fn open_window(socket: Option<&Path>) -> Result<(), String> {
+    let beside = std::env::current_exe().map(|exe| exe.with_file_name(UI));
+    let program = match beside {
+        Ok(path) if path.is_file() => path,
+        _ => PathBuf::from(UI),
+    };
+    let mut command = Command::new(&program);
+    if let Some(socket) = socket {
+        command.env("SPOTTER_SOCKET", socket);
+    }
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    {
+        // Own process group, so the window outlives a ctrl-c in the launching terminal.
+        use std::os::unix::process::CommandExt as _;
+        command.process_group(0);
+    }
+    command.spawn().map(drop).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => format!("{UI} isn't installed; `cargo install --path crates/spotter-ui`"),
+        _ => format!("could not start {}: {e}", program.display()),
+    })
+}

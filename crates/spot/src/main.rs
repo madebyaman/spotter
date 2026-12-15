@@ -53,14 +53,44 @@ enum Cmd {
     Resume,
     /// Change the planned number of cycles ("none" for open-ended)
     Cycles { cycles: String },
+    /// Change this session's work and/or break length, e.g. `--work 50m --break 10m`
+    /// (applies from the next timer started)
+    Durations {
+        #[arg(long, value_parser = humantime::parse_duration)]
+        work: Option<std::time::Duration>,
+        #[arg(long = "break", value_parser = humantime::parse_duration)]
+        break_: Option<std::time::Duration>,
+    },
     /// End the session (after reviewing the current cycle, if working)
     End,
+    /// Open the Spotter window (spotter-ui)
+    Open,
+    /// Stream a status line for a bar: plain text, or Waybar JSON with --waybar
+    Bar {
+        /// Print Waybar custom-module JSON (`"return-type": "json"`)
+        #[arg(long)]
+        waybar: bool,
+    },
+    /// One-click control for bars: acts while working or on break, otherwise opens the
+    /// window (where the next step is a form)
+    Click {
+        #[arg(value_enum)]
+        action: ClickAction,
+    },
     /// Follow events as they happen
     Watch {
         /// Print raw updates as JSON lines
         #[arg(long)]
         json: bool,
     },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum ClickAction {
+    /// Move on (stop working / end the break)
+    Next,
+    /// Pause or resume the timer
+    Pause,
 }
 
 fn main() {
@@ -71,6 +101,14 @@ fn main() {
 }
 
 fn run(cli: Cli) -> Result<()> {
+    // The window connects (and reconnects) by itself, so it needs no daemon to open.
+    let socket = cli.socket.clone().unwrap_or_else(spotter_core::paths::socket_file);
+    match cli.command {
+        Some(Cmd::Open) => return open(cli.socket.as_deref()),
+        Some(Cmd::Bar { waybar }) => return bar(socket, waybar),
+        Some(Cmd::Click { action }) => return click(&socket, cli.socket.as_deref(), action),
+        _ => {}
+    }
     let connect = || -> Result<Client> {
         Ok(match &cli.socket {
             Some(path) => Client::connect_to(path)?,
@@ -97,7 +135,85 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Answer { id: Some(_), value: None, .. } => bail!("give a VALUE, or no arguments to answer interactively"),
         Cmd::Answer { id: None, all, stay, .. } => answer_interactively(&mut client, all, stay)?,
         Cmd::Watch { json } => watch(client, json)?,
+        Cmd::Durations { work, break_ } => {
+            if work.is_none() && break_.is_none() {
+                bail!("give --work and/or --break");
+            }
+            let secs = |d: Option<std::time::Duration>| d.map(|d| d.as_secs());
+            print_status(&client.set_durations(secs(work), secs(break_))?)
+        }
+        Cmd::Open | Cmd::Bar { .. } | Cmd::Click { .. } => unreachable!("handled before connecting"),
     }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------- open
+
+fn open(socket: Option<&std::path::Path>) -> Result<()> {
+    spotter_client::open_window(socket).map_err(anyhow::Error::msg)
+}
+
+// ---------------------------------------------------------------------------- bar
+
+/// Print a line on every change and every second while a timer runs. Never exits on its
+/// own: a bar keeps it running and it shows "offline" while the daemon is away.
+fn bar(socket: PathBuf, waybar: bool) -> Result<()> {
+    use std::sync::mpsc;
+    use std::time::Duration;
+    use spotter_client::{Followed, bar};
+
+    let (tx, rx) = mpsc::channel();
+    spotter_client::follow(socket, move |event| tx.send(event).is_ok());
+
+    let mut latest: Option<Followed> = None;
+    let mut last_line = String::new();
+    let mut out = std::io::stdout().lock();
+    loop {
+        match rx.recv_timeout(Duration::from_secs(1)) {
+            Ok(event) => latest = Some(event),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => bail!("the daemon link stopped"),
+        }
+        let status = match &latest {
+            None => continue,
+            Some(Followed::Snapshot(live)) => bar::status(live),
+            Some(Followed::Down(reason)) => bar::offline(reason),
+        };
+        let line = if waybar {
+            serde_json::json!({
+                "text": status.text,
+                "tooltip": status.tooltip,
+                "class": status.classes(),
+                "alt": status.phase,
+            })
+            .to_string()
+        } else {
+            status.text
+        };
+        if line != last_line {
+            // A closed pipe means the bar went away: stop quietly.
+            if writeln!(out, "{line}").and_then(|()| out.flush()).is_err() {
+                return Ok(());
+            }
+            last_line = line;
+        }
+    }
+}
+
+fn click(socket: &std::path::Path, socket_arg: Option<&std::path::Path>, action: ClickAction) -> Result<()> {
+    // No daemon: the window explains that better than a bar can.
+    let Ok(mut client) = Client::connect_to(socket) else { return open(socket_arg) };
+    let snap = client.status()?;
+    if spotter_client::bar::needs_window(snap.phase) {
+        return open(socket_arg);
+    }
+    match action {
+        ClickAction::Next => client.next()?,
+        ClickAction::Pause if snap.session.as_ref().and_then(|s| s.timer.as_ref()).is_some_and(|t| t.paused) => {
+            client.resume()?
+        }
+        ClickAction::Pause => client.pause()?,
+    };
     Ok(())
 }
 
@@ -294,6 +410,9 @@ fn describe(event: &Event) -> Option<String> {
         },
         E::PlannedCyclesSet { planned_cycles: Some(n) } => format!("planned cycles set to {n}"),
         E::PlannedCyclesSet { planned_cycles: None } => "session is now open-ended".into(),
+        E::DurationsSet { work_secs, break_secs } => {
+            format!("durations set: work {}, break {}", hms(*work_secs as i64), hms(*break_secs as i64))
+        }
         E::AnswerRecorded { question_id, value, .. } => format!("answered {question_id}: {value}"),
         E::CyclePrepStarted { cycle } => format!("cycle {cycle}: prep"),
         E::WorkStarted { cycle, planned_secs } => format!("cycle {cycle}: working ({})", hms(*planned_secs as i64)),

@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+humantime.workspace = true
 spotter-core.workspace = true
 spotter-client.workspace = true
 anyhow.workspace = true

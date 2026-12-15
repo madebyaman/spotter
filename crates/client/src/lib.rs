@@ -11,6 +11,13 @@
 //! # Ok::<(), spotter_client::ClientError>(())
 //! ```
 
+pub mod bar;
+pub mod follow;
+pub mod launch;
+
+pub use follow::{Followed, Live, follow};
+pub use launch::open_window;
+
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -87,6 +94,9 @@ impl Client {
     }
     pub fn set_cycles(&mut self, cycles: Option<u32>) -> Result<Snapshot> {
         self.request(&Request::SetCycles { cycles })
+    }
+    pub fn set_durations(&mut self, work_secs: Option<u64>, break_secs: Option<u64>) -> Result<Snapshot> {
+        self.request(&Request::SetDurations { work_secs, break_secs })
     }
     pub fn end(&mut self) -> Result<Snapshot> {
         self.request(&Request::End)

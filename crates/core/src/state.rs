@@ -21,6 +21,9 @@
 //!   cycle was completed, abandons the session (there is nothing to debrief).
 //! - Answers can be given (and revised) any time during the phase that asks them; `next`
 //!   never requires them, so a client may enforce whatever it likes.
+//! - The planned cycles and the work/break durations can be changed any time in a session
+//!   (normally during session prep). A new duration applies from the next timer started; a
+//!   running timer keeps its length.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -217,6 +220,8 @@ pub enum Command {
     Pause,
     Resume,
     SetPlannedCycles(Option<u32>),
+    /// `None` keeps that duration as it is.
+    SetDurations { work_secs: Option<u64>, break_secs: Option<u64> },
     End,
 }
 
@@ -229,6 +234,7 @@ impl Command {
             Command::Pause => "pause",
             Command::Resume => "resume",
             Command::SetPlannedCycles(_) => "set cycles",
+            Command::SetDurations { .. } => "set durations",
             Command::End => "end",
         }
     }
@@ -246,6 +252,8 @@ pub struct Event {
 pub enum EventKind {
     SessionStarted { session_id: String, config: Config, planned_cycles: Option<u32> },
     PlannedCyclesSet { planned_cycles: Option<u32> },
+    /// This session's durations from now on (both, after the change).
+    DurationsSet { work_secs: u64, break_secs: u64 },
     AnswerRecorded {
         set: QuestionSet,
         /// `None` for session-level questions.
@@ -276,6 +284,7 @@ impl EventKind {
         match self {
             EventKind::SessionStarted { .. } => "session_started",
             EventKind::PlannedCyclesSet { .. } => "planned_cycles_set",
+            EventKind::DurationsSet { .. } => "durations_set",
             EventKind::AnswerRecorded { .. } => "answer_recorded",
             EventKind::CyclePrepStarted { .. } => "cycle_prep_started",
             EventKind::WorkStarted { .. } => "work_started",
@@ -313,6 +322,8 @@ pub enum TransitionError {
     NotPaused,
     #[error("planned cycles must be at least 1")]
     InvalidPlannedCycles,
+    #[error("durations must be longer than zero")]
+    InvalidDuration,
 }
 
 fn secs(d: TimeDelta) -> u64 {
@@ -468,6 +479,17 @@ fn decide(state: &State, cmd: &Command, now: Timestamp) -> Result<Vec<EventKind>
             }
             Ok(vec![E::PlannedCyclesSet { planned_cycles: *planned }])
         }
+
+        Command::SetDurations { work_secs, break_secs } => {
+            if *work_secs == Some(0) || *break_secs == Some(0) {
+                return Err(TransitionError::InvalidDuration);
+            }
+            let current = &session.config.durations;
+            Ok(vec![E::DurationsSet {
+                work_secs: work_secs.unwrap_or(current.work.as_secs()),
+                break_secs: break_secs.unwrap_or(current.break_.as_secs()),
+            }])
+        }
     }
 }
 
@@ -527,6 +549,10 @@ pub fn apply(state: &mut State, event: &Event) {
     match &event.kind {
         E::SessionStarted { .. } => unreachable!(),
         E::PlannedCyclesSet { planned_cycles } => s.planned_cycles = *planned_cycles,
+        E::DurationsSet { work_secs, break_secs } => {
+            s.config.durations.work = std::time::Duration::from_secs(*work_secs);
+            s.config.durations.break_ = std::time::Duration::from_secs(*break_secs);
+        }
         E::AnswerRecorded { set, cycle, question_id, value, .. } => {
             s.answers.insert((*set, cycle.unwrap_or(0), question_id.clone()), value.clone());
         }

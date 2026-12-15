@@ -523,3 +523,34 @@ fn snapshot_reflects_phase_timer_and_questions() {
 
     assert_eq!(Snapshot::of(&State::default(), h.now).phase, Phase::Idle);
 }
+
+#[test]
+fn durations_set_in_session_prep_apply_to_the_timers() {
+    let mut h = Harness::started(Some(2));
+    let events = h.ok(Command::SetDurations { work_secs: Some(50 * 60), break_secs: None });
+    assert_eq!(events, vec![EventKind::DurationsSet { work_secs: 50 * 60, break_secs: 10 * 60 }]);
+    assert_eq!(Snapshot::of(&h.state, h.now).session.unwrap().work_secs, 50 * 60);
+
+    h.start_working();
+    assert_eq!(h.remaining_secs(), 50 * 60);
+    // A change mid-cycle leaves the running timer alone and applies to the next one.
+    h.ok(Command::SetDurations { work_secs: Some(25 * 60), break_secs: Some(5 * 60) });
+    assert_eq!(h.remaining_secs(), 50 * 60);
+    h.next(); // review
+    h.next(); // break
+    assert_eq!(h.remaining_secs(), 5 * 60);
+    h.next(); // cycle prep
+    h.next(); // working
+    assert_eq!(h.remaining_secs(), 25 * 60);
+}
+
+#[test]
+fn durations_must_be_positive_and_survive_replay() {
+    let mut h = Harness::started(None);
+    assert_eq!(
+        h.try_cmd(Command::SetDurations { work_secs: Some(0), break_secs: None }),
+        Err(TransitionError::InvalidDuration)
+    );
+    h.ok(Command::SetDurations { work_secs: None, break_secs: Some(15 * 60) });
+    assert_eq!(State::replay(&h.log), h.state);
+}

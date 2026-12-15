@@ -1,0 +1,18 @@
+[package]
+name = "spotter-ui"
+description = "Spotter desktop window (GPUI + gpui-kit, themed like the host OS)."
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "spotter-ui"
+path = "src/main.rs"
+
+[dependencies]
+spotter-core.workspace = true
+spotter-client.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+futures.workspace = true
+gpui-kit.workspace = true
+native-theme-gpui.workspace = true

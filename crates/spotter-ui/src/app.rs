@@ -1,0 +1,506 @@
+//! The one Spotter window: the current phase, a countdown while working or on break, and
+//! the phase's questions as a form.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::StreamExt as _;
+use gpui_kit::component::accordion::Accordion;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui_kit::component::label::Label;
+use gpui_kit::component::select::{SearchableVec, Select, SelectState};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, IndexPath, StyledExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use native_theme_gpui::{ActiveNativeTheme as _, geometry};
+use spotter_client::{Followed, Live, Request, Snapshot};
+use spotter_core::config::{QuestionKind, QuestionSet};
+use spotter_core::protocol::{QuestionView, SessionView, TimerView};
+use spotter_core::state::{Phase, TimerKind};
+
+use crate::link;
+
+type Choices = SearchableVec<SharedString>;
+
+enum Field {
+    Text(Entity<TextareaState>),
+    Choice(Entity<SelectState<Choices>>),
+}
+
+struct FormField {
+    question: QuestionView,
+    field: Field,
+}
+
+impl FormField {
+    fn new(question: QuestionView, window: &mut Window, cx: &mut App) -> FormField {
+        let answer = question.answer.clone().unwrap_or_default();
+        let field = match question.kind {
+            QuestionKind::Choice => {
+                let options: Vec<SharedString> = question.options.iter().cloned().map(Into::into).collect();
+                let selected = options.iter().position(|o| o.as_ref() == answer).map(IndexPath::new);
+                Field::Choice(cx.new(|cx| SelectState::new(SearchableVec::new(options), selected, window, cx)))
+            }
+            // Starts one line tall and grows as it's typed.
+            QuestionKind::Text => {
+                Field::Text(cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8).default_value(answer)))
+            }
+        };
+        FormField { question, field }
+    }
+
+    fn value(&self, cx: &App) -> String {
+        match &self.field {
+            Field::Text(state) => state.read(cx).value().trim().to_string(),
+            Field::Choice(state) => state.read(cx).selected_value().map(|v| v.to_string()).unwrap_or_default(),
+        }
+    }
+
+    /// The request to send for this field, if it has an answer the daemon doesn't have yet.
+    fn request(&self, cx: &App) -> Option<Request> {
+        let value = self.value(cx);
+        let unchanged = self.question.answer.as_deref().map(str::trim) == Some(value.as_str());
+        (!value.is_empty() && !unchanged)
+            .then(|| Request::Answer { question_id: self.question.id.clone(), value })
+    }
+}
+
+/// Session prep's settings: how many cycles, and (under "Advanced settings") how long.
+struct Settings {
+    cycles: Entity<InputState>,
+    work_min: Entity<InputState>,
+    break_min: Entity<InputState>,
+    advanced_open: bool,
+}
+
+impl Settings {
+    fn new(session: &SessionView, window: &mut Window, cx: &mut App) -> Settings {
+        let field = |value: String, placeholder: &'static str, window: &mut Window, cx: &mut App| {
+            cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).default_value(value))
+        };
+        Settings {
+            cycles: field(session.planned_cycles.map(|n| n.to_string()).unwrap_or_default(), "Open-ended", window, cx),
+            work_min: field(minutes(session.work_secs), "Minutes", window, cx),
+            break_min: field(minutes(session.break_secs), "Minutes", window, cx),
+            advanced_open: false,
+        }
+    }
+
+    /// The requests that apply what's typed, or a message saying what's wrong with it.
+    fn requests(&self, session: &SessionView, cx: &App) -> Result<Vec<Request>, String> {
+        let text = |state: &Entity<InputState>| state.read(cx).value().trim().to_string();
+        let cycles = match text(&self.cycles).as_str() {
+            "" => None,
+            n => Some(n.parse::<u32>().ok().filter(|n| *n >= 1).ok_or_else(|| {
+                "Cycles must be a whole number of at least 1, or empty for open-ended.".to_string()
+            })?),
+        };
+        let mins = |state: &Entity<InputState>, what: &str| -> Result<u64, String> {
+            text(state)
+                .parse::<u64>()
+                .ok()
+                .filter(|m| *m >= 1)
+                .map(|m| m * 60)
+                .ok_or_else(|| format!("{what} length must be a whole number of minutes, at least 1."))
+        };
+        let work = mins(&self.work_min, "Work")?;
+        let break_ = mins(&self.break_min, "Break")?;
+
+        let mut requests = vec![];
+        if cycles != session.planned_cycles {
+            requests.push(Request::SetCycles { cycles });
+        }
+        if work != session.work_secs || break_ != session.break_secs {
+            requests.push(Request::SetDurations {
+                work_secs: (work != session.work_secs).then_some(work),
+                break_secs: (break_ != session.break_secs).then_some(break_),
+            });
+        }
+        Ok(requests)
+    }
+}
+
+/// Whole minutes for the settings fields (durations set elsewhere may have seconds; round).
+fn minutes(secs: u64) -> String {
+    ((secs + 30) / 60).max(1).to_string()
+}
+
+/// Which form is on screen: rebuilt when this changes, kept (with any unsent edits) when it
+/// doesn't.
+#[derive(PartialEq, Eq, Clone)]
+struct FormKey {
+    session: String,
+    cycle: u32,
+    set: QuestionSet,
+}
+
+pub struct SpotterWindow {
+    socket: Arc<PathBuf>,
+    live: Option<Live>,
+    down: Option<String>,
+    form_key: Option<FormKey>,
+    fields: Vec<FormField>,
+    /// Only during session prep.
+    settings: Option<Settings>,
+    busy: bool,
+    error: Option<String>,
+    _tasks: Vec<Task<()>>,
+    _theme_watch: Option<native_theme_gpui::ThemeSubscription>,
+}
+
+impl SpotterWindow {
+    pub fn new(socket: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let listen = cx.spawn_in(window, {
+            let (tx, mut events) = futures::channel::mpsc::unbounded();
+            spotter_client::follow(socket.clone(), move |event| tx.unbounded_send(event).is_ok());
+            async move |this, cx| {
+                while let Some(event) = events.next().await {
+                    let alive = this.update_in(cx, |this, window, cx| this.on_link(event, window, cx));
+                    if alive.is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        // Repaint for the countdown. Cheap when nothing is counting: render is all it does.
+        let tick = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(250)).await;
+                let counting = this.update(cx, |this, cx| {
+                    if this.timer().is_some_and(|t| !t.paused) {
+                        cx.notify();
+                    }
+                });
+                if counting.is_err() {
+                    break;
+                }
+            }
+        });
+        // Follow the OS theme (light/dark, accent, KDE colour scheme...) while the window is open.
+        let theme_watch = native_theme_gpui::on_theme_change(window, cx, |_, window, cx| {
+            crate::theme::install(cx);
+            window.refresh();
+        })
+        .ok();
+
+        SpotterWindow {
+            socket: Arc::new(socket),
+            live: None,
+            down: None,
+            form_key: None,
+            fields: Vec::new(),
+            settings: None,
+            busy: false,
+            error: None,
+            _tasks: vec![listen, tick],
+            _theme_watch: theme_watch,
+        }
+    }
+
+    fn on_link(&mut self, event: Followed, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            Followed::Snapshot(live) => {
+                self.down = None;
+                self.sync_form(&live.snapshot, window, cx);
+                self.live = Some(live);
+            }
+            // The form stays, so a daemon restart doesn't lose what's been typed.
+            Followed::Down(reason) => {
+                self.down = Some(reason);
+                self.live = None;
+            }
+        }
+        cx.notify();
+    }
+
+    fn sync_form(&mut self, snapshot: &Snapshot, window: &mut Window, cx: &mut Context<Self>) {
+        let key = snapshot.session.as_ref().and_then(|s| {
+            Some(FormKey { session: s.id.clone(), cycle: s.cycle, set: s.question_set? })
+        });
+        let Some(session) = snapshot.session.as_ref().filter(|_| key.is_some()) else {
+            return self.sync_form_empty();
+        };
+        if key == self.form_key {
+            // Same form: keep what's typed, but track the daemon's answers so "unchanged" is
+            // judged against what it has now (e.g. after `spot answer` in a terminal).
+            for field in &mut self.fields {
+                if let Some(q) = session.questions.iter().find(|q| q.id == field.question.id) {
+                    field.question = q.clone();
+                }
+            }
+            return;
+        }
+        self.settings = (snapshot.phase == Phase::SessionPrep).then(|| Settings::new(session, window, cx));
+        self.form_key = key;
+        self.fields = session.questions.iter().map(|q| FormField::new(q.clone(), window, cx)).collect();
+        self.error = None;
+    }
+
+    fn sync_form_empty(&mut self) {
+        self.form_key = None;
+        self.fields.clear();
+        self.settings = None;
+    }
+
+    fn timer(&self) -> Option<&TimerView> {
+        self.live.as_ref()?.timer()
+    }
+
+    /// Send requests off the UI thread. The subscription brings the new state back.
+    fn send(&mut self, requests: Vec<Request>, cx: &mut Context<Self>) {
+        if requests.is_empty() || self.busy {
+            return;
+        }
+        self.busy = true;
+        self.error = None;
+        let socket = self.socket.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move { link::send(&socket, &requests) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                this.error = result.err();
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn submit(&mut self, then_next: bool, cx: &mut Context<Self>) {
+        let mut requests = vec![];
+        if let (Some(settings), Some(session)) =
+            (&self.settings, self.live.as_ref().and_then(|l| l.snapshot.session.as_ref()))
+        {
+            match settings.requests(session, cx) {
+                Ok(r) => requests.extend(r),
+                Err(message) => {
+                    self.error = Some(message);
+                    cx.notify();
+                    return;
+                }
+            }
+        }
+        requests.extend(self.fields.iter().filter_map(|f| f.request(cx)));
+        if then_next {
+            requests.push(Request::Next);
+        }
+        self.send(requests, cx);
+    }
+}
+
+impl Render for SpotterWindow {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let body = match (&self.live, &self.down) {
+            (Some(live), _) => self.render_snapshot(live, cx).into_any_element(),
+            (None, Some(reason)) => v_flex()
+                .gap_2()
+                .child(Label::new("Not connected to spotterd").text_lg().font_semibold())
+                .child(Label::new(reason.clone()).text_color(cx.theme().muted_foreground))
+                .child(Label::new("Retrying…").text_color(cx.theme().muted_foreground))
+                .into_any_element(),
+            (None, None) => Label::new("Connecting…").into_any_element(),
+        };
+        v_flex()
+            .id("spotter")
+            .size_full()
+            .p_5()
+            .gap_4()
+            .overflow_y_scroll()
+            .child(body)
+            .when_some(self.error.clone(), |this, error| {
+                this.child(Label::new(error).text_color(cx.theme().danger))
+            })
+    }
+}
+
+impl SpotterWindow {
+    fn render_snapshot(&self, live: &Live, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let snapshot = &live.snapshot;
+        let Some(session) = &snapshot.session else {
+            return v_flex()
+                .gap_3()
+                .child(Label::new("Idle").text_xl().font_semibold())
+                .child(Label::new("No session is running.").text_color(cx.theme().muted_foreground))
+                .child(h_flex().child(self.button("start", "Start session", true, cx, |this, cx| {
+                    this.send(vec![Request::Start { cycles: None }], cx)
+                })));
+        };
+
+        let mut page = v_flex().gap_4().child(
+            v_flex()
+                .gap_1()
+                .child(Label::new(headline(snapshot.phase, session)).text_xl().font_semibold())
+                .when(session.ending && snapshot.phase == Phase::CycleReview, |this| {
+                    this.child(
+                        Label::new("Ending: the debrief comes after this review.")
+                            .text_color(cx.theme().muted_foreground),
+                    )
+                }),
+        );
+
+        if let Some(timer) = &session.timer {
+            page = page.child(self.render_timer(live, timer, cx));
+        }
+
+        if let Some(settings) = &self.settings {
+            page = page.child(self.render_settings(settings, cx));
+        }
+
+        if !self.fields.is_empty() {
+            let mut form = v_flex().gap_4();
+            for (ix, f) in self.fields.iter().enumerate() {
+                form = form.child(
+                    v_flex()
+                        .gap_1p5()
+                        .child(Label::new(f.question.prompt.clone()))
+                        .child(self.render_field(ix, f, cx)),
+                );
+            }
+            page = page.child(form);
+        }
+
+        let next = match session.next_phase {
+            Phase::Idle => "Finish session".to_string(),
+            phase => format!("Next: {}", capitalize(phase.label())),
+        };
+        let actions = match snapshot.phase {
+            Phase::Working | Phase::Break => {
+                let paused = session.timer.as_ref().is_some_and(|t| t.paused);
+                let (id, label, request) =
+                    if paused { ("resume", "Resume", Request::Resume) } else { ("pause", "Pause", Request::Pause) };
+                h_flex()
+                    .gap_2()
+                    .child(self.button("next", &next, true, cx, |this, cx| this.send(vec![Request::Next], cx)))
+                    .child(self.button(id, label, false, cx, move |this, cx| this.send(vec![request.clone()], cx)))
+            }
+            _ => h_flex()
+                .gap_2()
+                .child(self.button("submit-next", &format!("Submit · {next}"), true, cx, |this, cx| {
+                    this.submit(true, cx)
+                }))
+                .when(!self.fields.is_empty(), |this| {
+                    this.child(self.button("submit", "Submit", false, cx, |this, cx| this.submit(false, cx)))
+                }),
+        };
+        page.child(actions)
+    }
+
+    fn render_settings(&self, settings: &Settings, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let native = cx.native_theme().and_then(|t| t.resolved(cx));
+        let input = |state: &Entity<InputState>| {
+            Input::new(state).when_some(native.and_then(|r| geometry::input(r).ok()), |i, s| i.refine_style(&s))
+        };
+        let labelled = |label: &'static str, state: &Entity<InputState>| {
+            v_flex().gap_1p5().child(Label::new(label)).child(input(state))
+        };
+        let open = settings.advanced_open;
+        v_flex()
+            .gap_3()
+            .child(labelled("How many cycles?", &settings.cycles))
+            .child(
+                Accordion::new("advanced")
+                    .item(|item| {
+                        item.title(Label::new("Advanced settings")).open(open).child(
+                            h_flex()
+                                .gap_3()
+                                .p_2()
+                                .child(labelled("Work (minutes)", &settings.work_min).flex_1())
+                                .child(labelled("Break (minutes)", &settings.break_min).flex_1()),
+                        )
+                    })
+                    .on_toggle_click(cx.listener(|this, open: &[usize], _, cx| {
+                        if let Some(settings) = &mut this.settings {
+                            settings.advanced_open = !open.is_empty();
+                            cx.notify();
+                        }
+                    })),
+            )
+    }
+
+    fn render_timer(&self, live: &Live, timer: &TimerView, cx: &App) -> impl IntoElement + use<> {
+        let remaining = live.remaining_secs().unwrap_or(timer.remaining_secs);
+        let what = match timer.kind {
+            TimerKind::Work => "work",
+            TimerKind::Break => "break",
+        };
+        let caption = match (timer.paused, remaining >= 0) {
+            (true, _) => "paused".to_string(),
+            (false, true) => format!("{what} left"),
+            (false, false) => format!("over {what} time: carry on, then Next when you're done"),
+        };
+        let clock = if remaining >= 0 { hms(remaining) } else { format!("+{}", hms(-remaining)) };
+        v_flex()
+            .child(
+                div()
+                    .text_size(rems(3.))
+                    .line_height(rems(3.5))
+                    .font_semibold()
+                    .child(clock)
+                    .when(remaining < 0, |l| l.text_color(cx.theme().warning)),
+            )
+            .child(Label::new(caption).text_color(cx.theme().muted_foreground))
+    }
+
+    fn render_field(&self, ix: usize, f: &FormField, cx: &App) -> AnyElement {
+        let native = cx.native_theme().and_then(|t| t.resolved(cx));
+        match &f.field {
+            Field::Text(state) => Textarea::new(state)
+                .when_some(native.and_then(|r| geometry::text_area(r).ok()), |t, s| t.refine_style(&s))
+                .into_any_element(),
+            Field::Choice(state) => Select::new(state)
+                .id(("field", ix))
+                .placeholder("Choose…")
+                .when_some(native.and_then(|r| geometry::select(r).ok()), |s, r| s.refine_style(&r))
+                .into_any_element(),
+        }
+    }
+
+    /// A button sized and lettered like the platform's (where the theme says how).
+    fn button(
+        &self,
+        id: &'static str,
+        label: &str,
+        primary: bool,
+        cx: &Context<Self>,
+        on_click: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> Button {
+        let label = SharedString::from(label.to_string());
+        let native = cx
+            .native_theme()
+            .and_then(|t| t.resolved(cx))
+            .and_then(|r| Some((geometry::button(r).ok()?, geometry::button_label(r).ok()?)));
+        let button = Button::new(id).when(primary, |b| b.primary()).disabled(self.busy);
+        let button = match native {
+            Some((body, text)) => button
+                .refine_style(&body)
+                .child(div().whitespace_nowrap().refine_style(&text).child(label.clone()))
+                .accessibility_label(label),
+            None => button.label(label),
+        };
+        button.on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
+    }
+}
+
+fn headline(phase: Phase, s: &SessionView) -> String {
+    let of = s.planned_cycles.map(|p| format!(" of {p}")).unwrap_or_default();
+    match phase {
+        Phase::SessionPrep => "Session prep".to_string(),
+        Phase::SessionDebrief => {
+            let n = s.completed_cycles;
+            format!("Session debrief ({n} cycle{})", if n == 1 { "" } else { "s" })
+        }
+        _ => format!("{} · cycle {}{of}", capitalize(phase.label()), s.cycle),
+    }
+}
+
+fn hms(secs: i64) -> String {
+    let (h, m, s) = (secs / 3600, secs % 3600 / 60, secs % 60);
+    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m:02}:{s:02}") }
+}
+
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
