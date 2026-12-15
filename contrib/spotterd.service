@@ -1,0 +1,13 @@
+# systemd user unit for Fedora.
+#   cp contrib/spotterd.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now spotterd
+#   journalctl --user -u spotterd -f
+[Unit]
+Description=Spotter work-cycle daemon
+
+[Service]
+ExecStart=%h/.cargo/bin/spotterd
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

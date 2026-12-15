@@ -1,0 +1,143 @@
+//! Wire protocol between `spotterd` and its clients (the `spot` CLI, later the GPUI app).
+//!
+//! Transport: a Unix socket carrying newline-delimited JSON. Each line a client sends is
+//! one [`Request`]; the daemon answers each with exactly one [`Response`], in order.
+//!
+//! `{"cmd":"subscribe"}` turns the connection into a stream: the daemon answers with
+//! `ok` (the current snapshot) and then pushes an `update` for every change: commands
+//! from any client and timer events. A UI needs nothing else: it renders the latest
+//! snapshot and counts down locally from `timer.ends_at`, with no polling.
+
+use serde::{Deserialize, Serialize};
+
+use crate::config::{QuestionKind, QuestionSet};
+use crate::state::{Event, Phase, State, TimerKind, Timestamp};
+
+/// Bumped on breaking changes to the wire format. Sent in every snapshot.
+pub const PROTOCOL_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+pub enum Request {
+    Status,
+    /// `cycles` overrides `default_cycles` from the config; omit both for open-ended.
+    Start {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cycles: Option<u32>,
+    },
+    /// Answer (or revise the answer to) a question of the current phase.
+    Answer { question_id: String, value: String },
+    Next,
+    Pause,
+    Resume,
+    /// Change the planned number of cycles; `null` makes the session open-ended.
+    SetCycles { cycles: Option<u32> },
+    End,
+    Subscribe,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Response {
+    /// The request succeeded; `snapshot` is the state afterwards.
+    Ok { snapshot: Snapshot },
+    Error { message: String },
+    /// Pushed to subscribers: what happened and the state afterwards.
+    Update { events: Vec<Event>, snapshot: Snapshot },
+}
+
+/// Everything a client needs to render the current state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub protocol: u32,
+    /// Daemon clock when the snapshot was taken, for clients to correct clock skew.
+    pub now: Timestamp,
+    pub phase: Phase,
+    pub session: Option<SessionView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionView {
+    pub id: String,
+    pub started_at: Timestamp,
+    pub planned_cycles: Option<u32>,
+    /// Current cycle number, 1-based; 0 during session prep.
+    pub cycle: u32,
+    pub completed_cycles: u32,
+    /// `end` was requested: after this review the session goes to the debrief.
+    pub ending: bool,
+    /// Where `next` goes from here (e.g. to label a button).
+    pub next_phase: Phase,
+    pub timer: Option<TimerView>,
+    /// The questions for the current phase (empty while working or on break).
+    pub question_set: Option<QuestionSet>,
+    pub questions: Vec<QuestionView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimerView {
+    pub kind: TimerKind,
+    pub started_at: Timestamp,
+    pub planned_secs: u64,
+    /// Moves forward while paused.
+    pub ends_at: Timestamp,
+    /// Negative in overtime.
+    pub remaining_secs: i64,
+    pub paused: bool,
+    pub time_up: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuestionView {
+    pub id: String,
+    pub prompt: String,
+    pub kind: QuestionKind,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
+    pub answer: Option<String>,
+}
+
+impl Snapshot {
+    pub fn of(state: &State, now: Timestamp) -> Snapshot {
+        let session = state.session.as_ref().map(|s| {
+            let question_set = s.phase.question_set();
+            let questions = question_set
+                .map(|set| {
+                    s.config
+                        .questions
+                        .get(set)
+                        .iter()
+                        .map(|q| QuestionView {
+                            id: q.id.clone(),
+                            prompt: q.prompt.clone(),
+                            kind: q.kind,
+                            options: q.options.clone(),
+                            answer: s.answer(set, &q.id).map(str::to_string),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            SessionView {
+                id: s.id.clone(),
+                started_at: s.started_at,
+                planned_cycles: s.planned_cycles,
+                cycle: s.cycle,
+                completed_cycles: s.completed_cycles,
+                ending: s.ending,
+                next_phase: s.next_phase(),
+                timer: s.timer.as_ref().map(|t| TimerView {
+                    kind: t.kind,
+                    started_at: t.started_at,
+                    planned_secs: t.planned.num_seconds() as u64,
+                    ends_at: t.ends_at(now),
+                    remaining_secs: t.remaining(now).num_seconds(),
+                    paused: t.is_paused(),
+                    time_up: t.time_up,
+                }),
+                question_set,
+                questions,
+            }
+        });
+        Snapshot { protocol: PROTOCOL_VERSION, now, phase: state.phase(), session }
+    }
+}

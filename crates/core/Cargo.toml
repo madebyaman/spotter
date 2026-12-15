@@ -1,0 +1,13 @@
+[package]
+name = "spotter-core"
+description = "Spotter domain types, config and the work-cycle state machine. Pure: no I/O, no async."
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+chrono.workspace = true
+humantime-serde.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+toml.workspace = true
