@@ -24,7 +24,9 @@ name="spotter-$os-$arch"
 stage="dist/$name"
 
 echo "==> building spotter $version ($os/$arch)"
-cargo build --release --locked -p spotter-ui -p spot -p spotter-native-host
+# Not --locked: a version bump in Cargo.toml has to reach Cargo.lock. --publish below
+# refuses to run until that's committed.
+cargo build --release -p spotter-ui -p spot -p spotter-native-host
 
 rm -rf "$stage" "dist/$name.tar.gz" "dist/$name.tar.gz.sha256"
 mkdir -p "$stage/bin" "$stage/share"
