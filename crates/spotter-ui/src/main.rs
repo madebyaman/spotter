@@ -1,12 +1,15 @@
 //! `spotter-ui`: the Spotter window. Connects to spotterd's socket (`SPOTTER_SOCKET` or the
 //! default path), shows the current phase's questions as a form and a countdown while working
 //! or on break. Usually launched with `spot open`; `spotter-ui --settings` (`spot settings`)
-//! opens the settings window instead.
+//! opens the settings window instead, and `spotter-ui --capture` (`spot capture`) the
+//! floating capturer for the distraction inbox.
 //!
 //! Settings open the platform's way: Spotter → Settings… (⌘,) in the macOS menu bar; on
 //! Linux, the Preferences button in the window, or Ctrl+,.
 
 mod app;
+mod capture;
+mod inbox;
 mod link;
 mod settings;
 mod theme;
@@ -30,6 +33,16 @@ const KEYS: (&str, &str) = ("ctrl-,", "ctrl-q");
 fn main() {
     let socket = spotter_core::paths::socket_file();
     let settings_only = std::env::args().skip(1).any(|a| a == "--settings");
+    let capture = std::env::args().skip(1).any(|a| a == "--capture");
+    // A second press of the capture key while it's open does nothing.
+    let _capturing = if capture {
+        match capture_lock(&socket) {
+            Some(lock) => Some(lock),
+            None => return,
+        }
+    } else {
+        None
+    };
     let icons = WidgetIcons::new();
     gpui_kit::application().with_assets(icons.assets(gpui_kit::assets::Assets)).run(move |cx| {
         gpui_kit::init(cx);
@@ -53,7 +66,9 @@ fn main() {
             disabled: false,
         }]);
 
-        if settings_only {
+        if capture {
+            capture::open(socket.clone(), cx);
+        } else if settings_only {
             settings::open(socket.clone(), cx);
         } else {
             open_main(socket.clone(), cx);
@@ -65,6 +80,21 @@ fn main() {
         })
         .detach();
     });
+}
+
+/// Held while the capturer is open: `None` if another one already is. Linux only (an
+/// abstract socket, gone with the process); elsewhere there's no guard.
+#[cfg(target_os = "linux")]
+fn capture_lock(socket: &std::path::Path) -> Option<std::os::unix::net::UnixListener> {
+    use std::os::linux::net::SocketAddrExt as _;
+    let name = format!("spotter-capture:{}", socket.display());
+    let addr = std::os::unix::net::SocketAddr::from_abstract_name(name.as_bytes()).ok()?;
+    std::os::unix::net::UnixListener::bind_addr(&addr).ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn capture_lock(_: &std::path::Path) -> Option<()> {
+    Some(())
 }
 
 fn open_main(socket: PathBuf, cx: &mut App) {

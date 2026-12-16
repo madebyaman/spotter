@@ -7,6 +7,7 @@ use clap::{Parser, Subcommand};
 use spotter_client::{Client, Snapshot};
 use spotter_core::config::QuestionKind;
 use spotter_core::protocol::{QuestionView, SessionView, TimerView};
+use spotter_core::sharpen::TargetCheckView;
 use spotter_core::state::{Event, EventKind, Phase, TimerKind};
 
 /// Drive spotterd: Ultraworking-style work cycles.
@@ -65,6 +66,18 @@ enum Cmd {
     End,
     /// Open the Spotter window (spotter-ui)
     Open,
+    /// Park a thought in the distraction inbox, e.g. `spot note look up tokio-console`
+    Note {
+        #[arg(required = true, trailing_var_arg = true)]
+        text: Vec<String>,
+    },
+    /// List the parked thoughts, or clear them with `--clear ID` / `--clear all`
+    Inbox {
+        #[arg(long, value_name = "ID|all")]
+        clear: Option<String>,
+    },
+    /// Open the floating capturer (bind it to a key, e.g. in Hyprland)
+    Capture,
     /// Open the settings window: session defaults and the AI judge
     Settings,
     /// Stream a status line for a bar: plain text, or Waybar JSON with --waybar
@@ -107,6 +120,7 @@ fn run(cli: Cli) -> Result<()> {
     let socket = cli.socket.clone().unwrap_or_else(spotter_core::paths::socket_file);
     match cli.command {
         Some(Cmd::Open) => return open(cli.socket.as_deref()),
+        Some(Cmd::Capture) => return spotter_client::open_capture(cli.socket.as_deref()).map_err(anyhow::Error::msg),
         Some(Cmd::Settings) => {
             return spotter_client::open_settings(cli.socket.as_deref()).map_err(anyhow::Error::msg);
         }
@@ -147,7 +161,19 @@ fn run(cli: Cli) -> Result<()> {
             let secs = |d: Option<std::time::Duration>| d.map(|d| d.as_secs());
             print_status(&client.set_durations(secs(work), secs(break_))?)
         }
-        Cmd::Open | Cmd::Settings | Cmd::Bar { .. } | Cmd::Click { .. } => {
+        Cmd::Note { text } => {
+            let snap = client.note(&text.join(" "))?;
+            println!("Parked. {} in the inbox.", thoughts(snap.notes.len()));
+        }
+        Cmd::Inbox { clear: None } => print_inbox(&client.status()?),
+        Cmd::Inbox { clear: Some(which) } => {
+            let id = match which.as_str() {
+                "all" => None,
+                n => Some(n.parse().map_err(|_| anyhow::anyhow!("expected a note ID or \"all\""))?),
+            };
+            print_inbox(&client.clear_notes(id)?)
+        }
+        Cmd::Open | Cmd::Settings | Cmd::Bar { .. } | Cmd::Click { .. } | Cmd::Capture => {
             unreachable!("handled before connecting")
         }
     }
@@ -224,11 +250,31 @@ fn click(socket: &std::path::Path, socket_arg: Option<&std::path::Path>, action:
     Ok(())
 }
 
+// ---------------------------------------------------------------------------- inbox
+
+fn thoughts(n: usize) -> String {
+    if n == 1 { "1 thought".into() } else { format!("{n} thoughts") }
+}
+
+fn print_inbox(snap: &Snapshot) {
+    if snap.notes.is_empty() {
+        println!("The inbox is empty. Park a thought with `spot note ...`.");
+        return;
+    }
+    for n in &snap.notes {
+        let at = n.at.with_timezone(&Local).format("%a %H:%M");
+        let cycle = n.cycle.map(|c| format!(", cycle {c}")).unwrap_or_default();
+        println!("{:>4}  {}  ({at}{cycle})", n.id, n.text);
+    }
+    println!("\n`spot inbox --clear ID` · `spot inbox --clear all`");
+}
+
 // ---------------------------------------------------------------------------- status
 
 fn print_status(snap: &Snapshot) {
     let Some(s) = &snap.session else {
         println!("Idle. Start a session with `spot start [--cycles N]`.");
+        print_inbox_hint(snap);
         return;
     };
     println!("{}", headline(snap.phase, s));
@@ -251,6 +297,12 @@ fn print_status(snap: &Snapshot) {
             println!("  Judge: {error}");
         }
     }
+    if let Some(check) = &snap.target_check {
+        print_target_check(check);
+    }
+    if matches!(snap.phase, Phase::Break | Phase::SessionDebrief) {
+        print_inbox_hint(snap);
+    }
     if !s.questions.is_empty() {
         println!();
         for q in &s.questions {
@@ -263,6 +315,29 @@ fn print_status(snap: &Snapshot) {
     }
     println!();
     println!("{}", hint(snap.phase, s));
+}
+
+fn print_inbox_hint(snap: &Snapshot) {
+    if !snap.notes.is_empty() {
+        println!("  {} parked: `spot inbox`", thoughts(snap.notes.len()));
+    }
+}
+
+fn print_target_check(check: &TargetCheckView) {
+    match &check.verdict {
+        _ if check.checking => println!("  Target: checking…"),
+        Some(v) if v.concrete => println!("  Target: concrete."),
+        Some(v) => {
+            println!("  Target: vague. {}", v.message);
+            if !v.suggestion.is_empty() {
+                println!("    Try: {}", v.suggestion);
+            }
+        }
+        None => {}
+    }
+    if let Some(error) = &check.error {
+        println!("  Target check: {error}");
+    }
 }
 
 fn headline(phase: Phase, s: &SessionView) -> String {
@@ -361,7 +436,10 @@ fn answer_interactively(client: &mut Client, all: bool, stay: bool) -> Result<()
         println!();
     }
 
-    let snap = client.status()?;
+    let mut snap = client.status()?;
+    if snap.phase == Phase::CyclePrep {
+        snap = sharpen_target(client, snap, &mut read)?;
+    }
     let Some(session) = &snap.session else { return Ok(()) };
     if !stay && std::io::stdin().is_terminal() {
         let answer = read(&format!("Move on to {}? [Y/n] ", session.next_phase))?.unwrap_or_default();
@@ -374,6 +452,33 @@ fn answer_interactively(client: &mut Client, all: bool, stay: bool) -> Result<()
     println!();
     print_status(&snap);
     Ok(())
+}
+
+/// Wait briefly for the target check, then offer its suggestion for a vague target.
+fn sharpen_target(
+    client: &mut Client,
+    mut snap: Snapshot,
+    read: &mut impl FnMut(&str) -> Result<Option<String>>,
+) -> Result<Snapshot> {
+    let started = std::time::Instant::now();
+    while snap.target_check.as_ref().is_some_and(|c| c.checking) && started.elapsed().as_secs() < 30 {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        snap = client.status()?;
+    }
+    let Some(check) = snap.target_check.clone() else { return Ok(snap) };
+    print_target_check(&check);
+    let (Some(v), Some(target)) = (&check.verdict, snap.session.as_ref().and_then(|s| s.questions.first())) else {
+        return Ok(snap);
+    };
+    if v.concrete || v.suggestion.is_empty() || !std::io::stdin().is_terminal() {
+        return Ok(snap);
+    }
+    let answer = read("  Use the suggestion as the target? [y/N] ")?.unwrap_or_default();
+    if matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
+        snap = client.answer(&target.id, &v.suggestion)?;
+    }
+    println!();
+    Ok(snap)
 }
 
 /// Accept a 1-based option number or a unique prefix for choice questions.

@@ -1,0 +1,16 @@
+# Ideas (parked)
+
+## Proof of work
+At cycle review, gather evidence of what got done during the cycle, and have the judge compare it
+with the claimed result ("Completed cycle's target?").
+
+Open questions:
+- Sources. Local git: snapshot with `git stash create` (touches nothing) at work start, then at review
+  collect the commits, diff stat and changed files, uncommitted work included. GitHub API: pushed
+  commits/PRs/reviews, needs a token, catches work done on other machines. Shell history: atuin (has
+  timestamps, cwd, exit codes) or zsh with EXTENDED_HISTORY, read-only. Changed files by mtime for
+  work outside git.
+- Which project dir(s): a repos list in settings, a session prep question, or auto-detect from the
+  focused terminal's/editor's cwd (Hyprland pid -> /proc/pid/cwd).
+- What the judge does with it: an advisory note at review, or pre-selecting "completed".
+- Settings: a `[proof]` table, read live like `[judge]`.

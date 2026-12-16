@@ -6,6 +6,7 @@ use std::time::Duration;
 use reqwest::StatusCode;
 use serde_json::Value;
 use spotter_core::judge::{Brief, JudgeConfig, Verdict, parse_verdict};
+use spotter_core::sharpen::{self, TargetBrief, TargetVerdict};
 
 /// Local models can take a while on a cold start (Ollama loads the model on first use).
 const ASK_TIMEOUT: Duration = Duration::from_secs(180);
@@ -45,11 +46,24 @@ fn unreachable(url: &str, e: &reqwest::Error) -> String {
 
 /// Ask for a verdict on `brief`.
 pub async fn ask(judge: &JudgeConfig, brief: &Brief) -> Result<Verdict, String> {
+    let content = chat(judge, |with_schema, think| brief.request(judge.model.trim(), with_schema, think)).await?;
+    parse_verdict(&content)
+}
+
+/// Ask whether a cycle target is concrete.
+pub async fn sharpen(judge: &JudgeConfig, brief: &TargetBrief) -> Result<TargetVerdict, String> {
+    let content = chat(judge, |with_schema, think| brief.request(judge.model.trim(), with_schema, think)).await?;
+    sharpen::parse(&content)
+}
+
+/// One `/chat/completions` call; `body(with_schema, think)` builds the request. Returns the
+/// reply's message text.
+async fn chat(judge: &JudgeConfig, body: impl Fn(bool, bool) -> Value) -> Result<String, String> {
     let url = format!("{}/chat/completions", judge.base_url());
     let mut with_schema = true;
     let mut think = judge.think;
     loop {
-        let body = brief.request(judge.model.trim(), with_schema, think);
+        let body = body(with_schema, think);
         let response = with_auth(client().post(&url).json(&body), judge)
             .timeout(ASK_TIMEOUT)
             .send()
@@ -79,7 +93,7 @@ pub async fn ask(judge: &JudgeConfig, brief: &Brief) -> Result<Verdict, String> 
         let content = json["choices"][0]["message"]["content"]
             .as_str()
             .ok_or_else(|| format!("{url}'s reply has no message: {}", error_detail(&text)))?;
-        return parse_verdict(content);
+        return Ok(content.to_string());
     }
 }
 

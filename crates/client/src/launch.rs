@@ -17,6 +17,11 @@ pub fn open_settings(socket: Option<&Path>) -> Result<(), String> {
     launch(socket, &["--settings"])
 }
 
+/// Launch `spotter-ui --capture`: the floating capturer for the distraction inbox.
+pub fn open_capture(socket: Option<&Path>) -> Result<(), String> {
+    launch(socket, &["--capture"])
+}
+
 fn launch(socket: Option<&Path>, args: &[&str]) -> Result<(), String> {
     let beside = std::env::current_exe().map(|exe| exe.with_file_name(UI));
     let program = match beside {

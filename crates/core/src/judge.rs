@@ -16,6 +16,7 @@
 //! interval = "5m"
 //! notify = true
 //! think = false                            # let reasoning models think first (slow)
+//! sharpen = true                           # check cycle targets at cycle prep (see `sharpen`)
 //! ```
 
 use std::collections::HashMap;
@@ -49,6 +50,9 @@ pub struct JudgeConfig {
     /// carry `reasoning_effort: "none"`: a verdict in well under a second instead of a
     /// minute on a local model, and it's a simple call.
     pub think: bool,
+    /// At cycle prep, ask the same model whether the cycle's target says when it's done
+    /// ([`crate::sharpen`]). Only while the judge is on.
+    pub sharpen: bool,
 }
 
 impl Default for JudgeConfig {
@@ -61,6 +65,7 @@ impl Default for JudgeConfig {
             interval: Duration::from_secs(5 * 60),
             notify: true,
             think: false,
+            sharpen: true,
         }
     }
 }
@@ -123,6 +128,11 @@ impl JudgeConfig {
 
     pub fn api_key(&self) -> Option<&str> {
         self.api_key.as_deref().map(str::trim).filter(|k| !k.is_empty())
+    }
+
+    /// Whether to check cycle targets at cycle prep.
+    pub fn sharpens(&self) -> bool {
+        self.enabled && self.sharpen
     }
 }
 
@@ -325,7 +335,18 @@ pub fn schema() -> Value {
 /// Read a verdict out of a model's reply. Tolerates what models wrap JSON in (code fences,
 /// a sentence before or after), but not a reply that doesn't match the schema.
 pub fn parse_verdict(content: &str) -> Result<Verdict, String> {
-    // Reasoning models (qwen3, deepseek-r1 on Ollama) may think out loud first.
+    let mut verdict: Verdict = parse_json(content, "verdict")?;
+    verdict.message = verdict.message.trim().trim_matches('"').trim().to_string();
+    verdict.reason = verdict.reason.trim().to_string();
+    if verdict.message.is_empty() {
+        return Err("the reply's message is empty".into());
+    }
+    Ok(verdict)
+}
+
+/// The JSON object in a model's reply, read as a `T`. Skips what reasoning models think out
+/// loud first and what models wrap JSON in (code fences, a sentence before or after).
+pub(crate) fn parse_json<T: serde::de::DeserializeOwned>(content: &str, what: &str) -> Result<T, String> {
     let content = content.rsplit_once("</think>").map_or(content, |(_, answer)| answer);
     let start = content.find('{');
     let end = content.rfind('}');
@@ -333,14 +354,40 @@ pub fn parse_verdict(content: &str) -> Result<Verdict, String> {
         (Some(s), Some(e)) if s < e => &content[s..=e],
         _ => return Err(format!("the reply has no JSON object: {}", preview(content))),
     };
-    let mut verdict: Verdict = serde_json::from_str(json)
-        .map_err(|e| format!("the reply doesn't match the verdict schema ({e}): {}", preview(content)))?;
-    verdict.message = verdict.message.trim().trim_matches('"').trim().to_string();
-    verdict.reason = verdict.reason.trim().to_string();
-    if verdict.message.is_empty() {
-        return Err("the reply's message is empty".into());
+    serde_json::from_str(json)
+        .map_err(|e| format!("the reply doesn't match the {what} schema ({e}): {}", preview(content)))
+}
+
+/// A `/chat/completions` request body. `with_schema` asks for structured output (drop it
+/// for servers that reject `response_format: json_schema`); `think: false` asks reasoning
+/// models not to think (`reasoning_effort: "none"`).
+pub(crate) fn chat_body(
+    model: &str,
+    system: &str,
+    user: String,
+    schema: (&str, Value),
+    with_schema: bool,
+    think: bool,
+) -> Value {
+    let mut body = json!({
+        "model": model,
+        "messages": [
+            { "role": "system", "content": system },
+            { "role": "user", "content": user },
+        ],
+        "temperature": 0.4,
+        "stream": false,
+    });
+    if !think {
+        body["reasoning_effort"] = json!("none");
     }
-    Ok(verdict)
+    if with_schema {
+        body["response_format"] = json!({
+            "type": "json_schema",
+            "json_schema": { "name": schema.0, "strict": true, "schema": schema.1 },
+        });
+    }
+    body
 }
 
 fn preview(text: &str) -> String {
@@ -478,24 +525,6 @@ impl Brief {
     /// it for servers that reject `response_format: json_schema`.
     /// `think: false` asks reasoning models not to think (`reasoning_effort: "none"`).
     pub fn request(&self, model: &str, with_schema: bool, think: bool) -> Value {
-        let mut body = json!({
-            "model": model,
-            "messages": [
-                { "role": "system", "content": SYSTEM_PROMPT },
-                { "role": "user", "content": self.prompt() },
-            ],
-            "temperature": 0.4,
-            "stream": false,
-        });
-        if !think {
-            body["reasoning_effort"] = json!("none");
-        }
-        if with_schema {
-            body["response_format"] = json!({
-                "type": "json_schema",
-                "json_schema": { "name": "verdict", "strict": true, "schema": schema() },
-            });
-        }
-        body
+        chat_body(model, SYSTEM_PROMPT, self.prompt(), ("verdict", schema()), with_schema, think)
     }
 }

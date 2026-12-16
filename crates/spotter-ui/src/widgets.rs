@@ -3,7 +3,7 @@
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, StyledExt as _};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use native_theme_gpui::{ActiveNativeTheme as _, geometry};
@@ -23,6 +23,16 @@ pub fn button(id: impl Into<ElementId>, label: &str, primary: bool, disabled: bo
             .accessibility_label(label),
         None => button.label(label),
     }
+}
+
+/// A small flat button showing only an icon, with the platform's hover and press colours.
+pub fn icon_button(id: impl Into<ElementId>, icon: IconName, label: &str, cx: &App) -> Button {
+    Button::new(id)
+        .icon(icon)
+        .small()
+        .custom(native_theme_gpui::toolkit::variants::ghost_button(cx))
+        .tooltip(label.to_string())
+        .accessibility_label(SharedString::from(label.to_string()))
 }
 
 /// A one-line text field at the platform's height.

@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::browser::BrowserView;
 use crate::config::{QuestionKind, QuestionSet, Settings};
 use crate::judge::{JudgeConfig, JudgeView};
+use crate::sharpen::TargetCheckView;
 use crate::state::{Event, Phase, State, TimerKind, Timestamp};
 
 /// Bumped on breaking changes to the wire format. Sent in every snapshot.
@@ -55,6 +56,13 @@ pub enum Request {
     /// From the browser extension: the active tab of the browser window last in front.
     /// While the judge watches, it replaces a browser window's title. Answered with `ok`.
     BrowserTab { url: String, title: String },
+    /// Park a thought in the distraction inbox. Answered with `ok`.
+    Note { text: String },
+    /// Clear one parked thought (`id`), or all of them (`id` omitted). Answered with `ok`.
+    ClearNotes {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<i64>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,6 +95,24 @@ pub struct Snapshot {
     /// daemon from `[browser]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browser: Option<Box<BrowserView>>,
+    /// The target sharpener on this cycle's target, during cycle prep. Filled in by the daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_check: Option<Box<TargetCheckView>>,
+    /// The distraction inbox: parked thoughts, oldest first, until cleared. Filled in by the
+    /// daemon, in every phase.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<Note>,
+}
+
+/// A thought parked in the distraction inbox (`spot note`, the capturer).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Note {
+    pub id: i64,
+    pub text: String,
+    pub at: Timestamp,
+    /// The cycle it was parked in, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cycle: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -176,6 +202,6 @@ impl Snapshot {
                 questions,
             }
         });
-        Snapshot { protocol: PROTOCOL_VERSION, now, phase: state.phase(), session, judge: None, browser: None }
+        Snapshot { protocol: PROTOCOL_VERSION, now, phase: state.phase(), session, judge: None, browser: None, target_check: None, notes: vec![] }
     }
 }

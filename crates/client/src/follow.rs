@@ -10,6 +10,8 @@ use crate::Client;
 const RETRY: Duration = Duration::from_secs(2);
 
 /// What a [`follow`] callback receives.
+// Snapshots arrive a few times a minute at most: not worth boxing.
+#[allow(clippy::large_enum_variant)]
 pub enum Followed {
     /// The latest state, and when it arrived.
     Snapshot(Live),

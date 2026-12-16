@@ -1,5 +1,6 @@
 //! The one Spotter window: the current phase, a countdown while working or on break, and
-//! the phase's questions as a form.
+//! the phase's questions as a form. At cycle prep, the target sharpener's note sits under
+//! the target; on breaks (and when idle or debriefing), the distraction inbox.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -8,10 +9,11 @@ use std::time::Duration;
 use futures::StreamExt as _;
 use gpui_kit::component::accordion::Accordion;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::input::{InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::select::{SearchableVec, Select, SelectState};
 use gpui_kit::component::{ActiveTheme as _, IndexPath, StyledExt as _, h_flex, v_flex};
+use spotter_core::sharpen::TargetCheckView;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use native_theme_gpui::{ActiveNativeTheme as _, geometry};
@@ -21,7 +23,7 @@ use spotter_core::judge::{JudgeView, Status};
 use spotter_core::protocol::{QuestionView, SessionView, TimerView};
 use spotter_core::state::{Phase, TimerKind};
 
-use crate::{link, settings, widgets};
+use crate::{inbox, link, settings, widgets};
 
 type Choices = SearchableVec<SharedString>;
 
@@ -143,6 +145,8 @@ pub struct SpotterWindow {
     down: Option<String>,
     form_key: Option<FormKey>,
     fields: Vec<FormField>,
+    /// Sends the cycle target as soon as it's left, so the sharpener can check it.
+    _form_subscriptions: Vec<Subscription>,
     /// Only during session prep.
     settings: Option<Settings>,
     busy: bool,
@@ -192,6 +196,7 @@ impl SpotterWindow {
             down: None,
             form_key: None,
             fields: Vec::new(),
+            _form_subscriptions: Vec::new(),
             settings: None,
             busy: false,
             error: None,
@@ -236,12 +241,26 @@ impl SpotterWindow {
         self.settings = (snapshot.phase == Phase::SessionPrep).then(|| Settings::new(session, window, cx));
         self.form_key = key;
         self.fields = session.questions.iter().map(|q| FormField::new(q.clone(), window, cx)).collect();
+        self._form_subscriptions.clear();
+        if snapshot.phase == Phase::CyclePrep
+            && let Some(Field::Text(target)) = self.fields.first().map(|f| &f.field)
+        {
+            let sub = cx.subscribe_in(target, window, |this: &mut Self, _, event: &InputEvent, _, cx| {
+                if let InputEvent::Blur = event
+                    && let Some(request) = this.fields.first().and_then(|f| f.request(cx))
+                {
+                    this.send_quietly(vec![request], cx);
+                }
+            });
+            self._form_subscriptions.push(sub);
+        }
         self.error = None;
     }
 
     fn sync_form_empty(&mut self) {
         self.form_key = None;
         self.fields.clear();
+        self._form_subscriptions.clear();
         self.settings = None;
     }
 
@@ -267,6 +286,25 @@ impl SpotterWindow {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Send in the background, without marking the window busy or reporting failures: for
+    /// sends the person didn't ask for (the target, as it's left), which must not block a
+    /// button clicked at the same moment.
+    fn send_quietly(&self, requests: Vec<Request>, cx: &mut Context<Self>) {
+        let socket = self.socket.clone();
+        cx.background_spawn(async move {
+            let _ = link::send(&socket, &requests);
+        })
+        .detach();
+    }
+
+    /// Put the sharpener's suggestion in the target field and send it.
+    fn use_suggestion(&mut self, suggestion: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(FormField { question, field: Field::Text(state) }) = self.fields.first() else { return };
+        state.update(cx, |state, cx| state.set_value(suggestion.clone(), window, cx));
+        let request = Request::Answer { question_id: question.id.clone(), value: suggestion };
+        self.send(vec![request], cx);
     }
 
     fn submit(&mut self, then_next: bool, cx: &mut Context<Self>) {
@@ -336,7 +374,8 @@ impl SpotterWindow {
                 .child(Label::new("No session is running.").text_color(cx.theme().muted_foreground))
                 .child(h_flex().child(self.button("start", "Start session", true, cx, |this, cx| {
                     this.send(vec![Request::Start { cycles: None }], cx)
-                })));
+                })))
+                .when(!snapshot.notes.is_empty(), |this| this.child(self.render_inbox(&snapshot.notes, cx)));
         };
 
         let mut page = v_flex().gap_4().child(
@@ -366,14 +405,20 @@ impl SpotterWindow {
         if !self.fields.is_empty() {
             let mut form = v_flex().gap_4();
             for (ix, f) in self.fields.iter().enumerate() {
+                let check = snapshot.target_check.as_deref().filter(|_| ix == 0);
                 form = form.child(
                     v_flex()
                         .gap_1p5()
                         .child(Label::new(f.question.prompt.clone()))
-                        .child(self.render_field(ix, f, cx)),
+                        .child(self.render_field(ix, f, cx))
+                        .when_some(check, |this, check| this.child(self.render_target_check(check, cx))),
                 );
             }
             page = page.child(form);
+        }
+
+        if matches!(snapshot.phase, Phase::Break | Phase::SessionDebrief) && !snapshot.notes.is_empty() {
+            page = page.child(self.render_inbox(&snapshot.notes, cx));
         }
 
         if let Some(settings) = &self.settings {
@@ -409,6 +454,66 @@ impl SpotterWindow {
                 .child(self.button("end", label, false, cx, |this, cx| this.send(vec![Request::End], cx)))
         });
         page.child(actions)
+    }
+
+    /// The sharpener's note on the target: checking, fine, or vague with a suggestion.
+    fn render_target_check(&self, check: &TargetCheckView, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        // Edited since the check: the note is about an older target.
+        let typed = self.fields.first().map(|f| f.value(cx)).unwrap_or_default();
+        if typed != check.target {
+            return div().into_any_element();
+        }
+        if check.checking {
+            return Label::new("Checking the target…").text_sm().text_color(muted).into_any_element();
+        }
+        if let Some(error) = &check.error {
+            return Label::new(format!("Target check: {error}")).text_sm().text_color(cx.theme().warning).into_any_element();
+        }
+        let Some(v) = &check.verdict else { return div().into_any_element() };
+        if v.concrete {
+            return Label::new("Clear done-condition.").text_sm().text_color(cx.theme().success).into_any_element();
+        }
+        let suggestion = v.suggestion.clone();
+        widgets::card(cx)
+            .px_3()
+            .py_2p5()
+            .gap_1p5()
+            .child(Label::new("Vague target").font_semibold().text_color(cx.theme().warning))
+            .when(!v.message.is_empty(), |this| this.child(Label::new(v.message.clone())))
+            .when(!suggestion.is_empty(), |this| {
+                this.child(Label::new(format!("Try: {suggestion}")).text_color(muted)).child(
+                    h_flex().child(
+                        widgets::button("use-suggestion", "Use suggestion", false, self.busy, cx).on_click(
+                            cx.listener(move |this, _, window, cx| this.use_suggestion(suggestion.clone(), window, cx)),
+                        ),
+                    ),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn render_inbox(&self, notes: &[spotter_core::protocol::Note], cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let title = match notes.len() {
+            1 => "1 parked thought".to_string(),
+            n => format!("{n} parked thoughts"),
+        };
+        v_flex()
+            .gap_2()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(Label::new(title).font_semibold())
+                    .child(div().flex_1())
+                    .when(notes.len() > 1, |row| {
+                        row.child(self.button("clear-all", "Clear all", false, cx, |this, cx| {
+                            this.send(vec![Request::ClearNotes { id: None }], cx)
+                        }))
+                    }),
+            )
+            .child(inbox::list(notes, cx, |this: &mut Self, id, cx| {
+                this.send(vec![Request::ClearNotes { id: Some(id) }], cx)
+            }))
     }
 
     /// A labelled one-line field, sized like the platform's.

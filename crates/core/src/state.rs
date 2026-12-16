@@ -167,6 +167,12 @@ impl Session {
             .map(String::as_str)
     }
 
+    /// This cycle's target: the answer to the first cycle prep question, if given.
+    pub fn target(&self) -> Option<&str> {
+        let first = self.config.questions.get(QuestionSet::CyclePrep).first()?;
+        self.answer(QuestionSet::CyclePrep, &first.id).map(str::trim).filter(|t| !t.is_empty())
+    }
+
     fn planned_cycles_done(&self) -> bool {
         self.planned_cycles.is_some_and(|p| self.completed_cycles >= p)
     }

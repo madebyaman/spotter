@@ -32,6 +32,9 @@ spot durations --work 50m --break 10m   # this session's lengths, from the next 
 spot end                   # wrap up (working → review → debrief)
 spot watch                 # follow events live (rings the bell on time-up)
 spot open                  # the window
+spot note "look up X"      # park a thought in the distraction inbox
+spot inbox [--clear ID|all]   # list (or clear) parked thoughts
+spot capture               # the floating capturer (bind it to a key)
 spot settings              # session defaults and the AI judge
 spot bar [--waybar]        # status line for a bar (streams; see below)
 spot click next|pause      # one-click controls; opens the window instead when a form is next
@@ -76,6 +79,7 @@ model = "llama3.2"
 interval = "5m"
 notify = true
 think = false                            # true lets reasoning models (qwen3, deepseek-r1) think first
+sharpen = true                           # check cycle targets at cycle prep (below)
 ```
 
 For Ollama: `ollama pull llama3.2` (or any model that follows JSON schemas well), then "Test
@@ -83,6 +87,34 @@ Connection" in the settings. Thinking is off by default (`reasoning_effort: "non
 reasoning model like `qwen3.5:9b` that takes a check-in from about a minute to well under a second. Seeing the window needs **Hyprland** on Linux (spotterd asks its socket;
 as a systemd service it finds the running instance on its own) or, on **macOS**, permission for spotterd
 (or the terminal running it) to control System Events, plus Accessibility for window titles.
+
+### Target sharpener
+
+With the judge on (and `sharpen = true`, the default), Spotter checks each cycle's target at cycle
+prep: the same model reads it, with your session plan and the cycle length, and decides whether it has
+a concrete done-condition, i.e. whether you'll be able to say yes or no to "did I hit it?". A vague
+target ("work on the README") gets a short question and a suggested rewrite ("Draft the README intro,
+about 300 words"). The window shows it under the target with a "Use suggestion" button, `spot status`
+prints it and `spot answer` offers it. It's advisory: you can always start anyway. The window sends the
+target as soon as you leave the field, so the check runs while you answer the rest.
+
+## Distraction inbox
+
+Park a stray thought without leaving the cycle: `spot note "reply to Sam"` in a terminal, or the
+capturer, a small launcher-style box: type, Enter parks it and closes, Esc closes. It lists what's
+parked, each with a clear button. Thoughts stay until you clear them (they're not tied to a session),
+and the window shows them on breaks, at the debrief and when idle.
+
+On Hyprland, bind it to a key:
+
+```ini
+bind = SUPER, N, exec, spot capture
+```
+
+On Wayland the capturer is a layer-shell overlay (namespace `spotter-capture`): it floats above
+everything, keeps the keyboard until closed and needs no window rules (`layerrule`s like
+`blur, spotter-capture` apply if you want them). Without layer shell it opens as a normal window with
+app_id `spotter-capture`. A second press while it's open does nothing.
 
 ## Browser extension
 
@@ -166,6 +198,7 @@ Newline-delimited JSON over the socket, one response per request:
 {"cmd":"status"}               {"cmd":"subscribe"}
 {"cmd":"get_settings"}         {"cmd":"set_settings","settings":{...}}    {"cmd":"check_judge","judge":{...}}
 {"cmd":"browser_tab","url":"...","title":"..."}
+{"cmd":"note","text":"..."}    {"cmd":"clear_notes","id":3}   {"cmd":"clear_notes"}   (all)
 ```
 
 Responses are `{"type":"ok","snapshot":{...}}` or `{"type":"error","message":"..."}`. After `subscribe`, the
@@ -174,10 +207,12 @@ Settings requests answer `{"type":"settings","settings":{...},"config_path":"...
 `{"type":"judge_check","ok":true,"message":"..."}`. The snapshot carries the phase, the current questions with their answers, `next_phase` and the timer's
 `ends_at`, so a UI renders it as-is and counts down locally, and while working (or reviewing) with the judge
 on, `judge`: the latest verdict, whether a check is in flight, and the last error. While working, `browser`
-lists the sites to block (`block`) and the cycle's `target`.
+lists the sites to block (`block`) and the cycle's `target`. During cycle prep with the sharpener on,
+`target_check` holds its verdict on the target. `notes` lists the inbox, in every phase.
 
 ## Storage
 
 `events` is the append-only source of truth: on startup the daemon replays the open session's events, so a
 crash or reboot mid-cycle loses nothing. `sessions`, `cycles` and `answers` are projections updated in the
-same transaction, ready to query.
+same transaction, ready to query. `notes` (the inbox) sits outside the event log: parked thoughts
+belong to no session.

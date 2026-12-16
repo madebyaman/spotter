@@ -16,7 +16,7 @@ pub mod follow;
 pub mod launch;
 
 pub use follow::{Followed, Live, follow};
-pub use launch::{open_settings, open_window};
+pub use launch::{open_capture, open_settings, open_window};
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -136,6 +136,14 @@ impl Client {
     }
     pub fn end(&mut self) -> Result<Snapshot> {
         self.request(&Request::End)
+    }
+    /// Park a thought in the distraction inbox.
+    pub fn note(&mut self, text: &str) -> Result<Snapshot> {
+        self.request(&Request::Note { text: text.into() })
+    }
+    /// Clear one parked thought, or all of them.
+    pub fn clear_notes(&mut self, id: Option<i64>) -> Result<Snapshot> {
+        self.request(&Request::ClearNotes { id })
     }
 
     /// Turn this connection into an update stream. Returns the current snapshot and an

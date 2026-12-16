@@ -20,6 +20,7 @@ pub mod config;
 pub mod judge;
 pub mod paths;
 pub mod protocol;
+pub mod sharpen;
 pub mod state;
 
 pub use browser::BrowserConfig;

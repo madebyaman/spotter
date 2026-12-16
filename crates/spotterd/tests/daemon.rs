@@ -136,7 +136,10 @@ fn end_to_end_over_the_socket() {
         assert!(lines.next().unwrap().unwrap().contains("\"phase\":\"working\""));
     }
 
-    // Restart the daemon mid-cycle: the session is restored from SQLite.
+    // A thought parked mid-cycle goes to the inbox.
+    assert_eq!(c.note("  look up tokio-console ").unwrap().notes[0].text, "look up tokio-console");
+
+    // Restart the daemon mid-cycle: the session (and the inbox) is restored from SQLite.
     drop(c);
     drop(updates);
     drop(rt);
@@ -145,6 +148,9 @@ fn end_to_end_over_the_socket() {
     let snap = c.status().unwrap();
     assert_eq!(snap.phase, Phase::Working);
     assert_eq!(snap.session.as_ref().unwrap().timer.as_ref().unwrap().started_at, timer.started_at);
+    assert_eq!(snap.notes.len(), 1);
+    assert_eq!(snap.notes[0].cycle, Some(1));
+    assert!(c.clear_notes(Some(snap.notes[0].id)).unwrap().notes.is_empty());
 
     c.next().unwrap();
     assert_eq!(c.next().unwrap().phase, Phase::SessionDebrief);

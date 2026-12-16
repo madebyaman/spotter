@@ -6,16 +6,18 @@
 //!
 //! `activity` (which window was in front while working, when the judge is on) and
 //! `verdicts` (what the judge said) sit beside them; they aren't events, so replay never
-//! touches them.
+//! touches them. Nor is `notes` (the distraction inbox): parked thoughts belong to no
+//! session and stay until cleared.
 
 use std::path::Path;
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use spotter_core::judge::{Span, VerdictView};
+use spotter_core::protocol::Note;
 use spotter_core::state::{Event, EventKind, Timestamp};
 
-const SCHEMA_VERSION: i32 = 2;
+const SCHEMA_VERSION: i32 = 3;
 
 const SCHEMA_V1: &str = r#"
 CREATE TABLE sessions (
@@ -88,6 +90,16 @@ CREATE TABLE verdicts (
 CREATE INDEX verdicts_by_cycle ON verdicts(session_id, cycle, at);
 "#;
 
+const SCHEMA_V3: &str = r#"
+CREATE TABLE notes (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    text       TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    session_id TEXT,                                   -- where it was parked, if in a session
+    cycle      INTEGER
+);
+"#;
+
 pub struct Store {
     conn: Connection,
 }
@@ -120,6 +132,10 @@ impl Store {
         if version < 2 {
             conn.execute_batch(SCHEMA_V2)?;
             conn.pragma_update(None, "user_version", 2)?;
+        }
+        if version < 3 {
+            conn.execute_batch(SCHEMA_V3)?;
+            conn.pragma_update(None, "user_version", 3)?;
         }
         Ok(Store { conn })
     }
@@ -213,6 +229,36 @@ impl Store {
             })
         })
         .collect()
+    }
+
+    pub fn add_note(&self, text: &str, at: Timestamp, session_id: Option<&str>, cycle: Option<u32>) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO notes (text, created_at, session_id, cycle) VALUES (?1, ?2, ?3, ?4)",
+            params![text, at.to_rfc3339(), session_id, cycle],
+        )?;
+        Ok(())
+    }
+
+    /// The parked thoughts, oldest first.
+    pub fn notes(&self) -> Result<Vec<Note>> {
+        let mut stmt = self.conn.prepare("SELECT id, text, created_at, cycle FROM notes ORDER BY id")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<u32>>(3)?))
+        })?;
+        rows.map(|row| {
+            let (id, text, at, cycle) = row?;
+            Ok(Note { id, text, at: parse_ts(&at)?, cycle })
+        })
+        .collect()
+    }
+
+    /// Clear one note, or all of them.
+    pub fn clear_notes(&self, id: Option<i64>) -> Result<()> {
+        match id {
+            Some(id) => self.conn.execute("DELETE FROM notes WHERE id = ?1", [id])?,
+            None => self.conn.execute("DELETE FROM notes", [])?,
+        };
+        Ok(())
     }
 
     pub fn connection(&self) -> &Connection {

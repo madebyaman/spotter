@@ -10,6 +10,12 @@
 //! The browser extension (through `spotter-native-host`) reports the active tab, which
 //! refines browser windows in those samples, and blocks the sites that snapshots list
 //! while working (`[browser]`, read live like `[judge]`).
+//!
+//! At cycle prep, with the judge on, the target sharpener asks the same model whether the
+//! cycle's target has a done-condition, each time the target is answered or revised.
+//!
+//! The distraction inbox (`notes`) lives here too: parked thoughts, in every snapshot,
+//! stored outside the event log since they outlive sessions.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -17,9 +23,10 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use chrono::{TimeDelta, Utc};
 use spotter_core::browser::{self, BrowserConfig, BrowserView, Tab};
-use spotter_core::config::{Config, QuestionSet, Settings};
+use spotter_core::config::{Config, Settings};
 use spotter_core::judge::{self as judging, Brief, JudgeConfig, JudgeView, Span, Verdict, VerdictView};
-use spotter_core::protocol::{Request, Response, Snapshot};
+use spotter_core::protocol::{Note, Request, Response, Snapshot};
+use spotter_core::sharpen::{TargetBrief, TargetCheckView, TargetVerdict};
 use spotter_core::state::{self, Command, Event, EventKind, Phase, State, Timestamp};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
@@ -129,10 +136,21 @@ impl Watch {
     }
 }
 
+/// The sharpener on one cycle's target.
+struct TargetCheck {
+    session: String,
+    cycle: u32,
+    view: TargetCheckView,
+}
+
+/// Longest note kept, in characters.
+const NOTE_MAX: usize = 2000;
+
 /// Messages from the actor's own helpers.
 enum Internal {
     Sample(Sample),
     Judged { session: String, cycle: u32, at: Timestamp, result: Result<Verdict, String> },
+    Sharpened { session: String, cycle: u32, target: String, result: Result<TargetVerdict, String> },
 }
 
 pub struct Daemon {
@@ -144,6 +162,8 @@ pub struct Daemon {
     /// The browser extension's latest report.
     tab: Option<Tab>,
     watch: Option<Watch>,
+    target_check: Option<TargetCheck>,
+    notes: Vec<Note>,
     updates: broadcast::Sender<Response>,
     tracking: watch::Sender<bool>,
     internal: mpsc::UnboundedSender<Internal>,
@@ -168,6 +188,7 @@ impl Daemon {
             tracing::warn!("browser settings: {e}; blocking the default sites");
             BrowserConfig::default()
         });
+        let notes = store.notes().context("loading the inbox")?;
         let (updates, _) = broadcast::channel(256);
         let (internal, internal_rx) = mpsc::unbounded_channel();
         let mut daemon = Daemon {
@@ -178,6 +199,8 @@ impl Daemon {
             browser,
             tab: None,
             watch: None,
+            target_check: None,
+            notes,
             updates,
             tracking: watch::Sender::new(false),
             internal,
@@ -191,14 +214,17 @@ impl Daemon {
         let mut snapshot = Snapshot::of(&self.state, Utc::now());
         snapshot.judge = self.judge_view(snapshot.phase);
         snapshot.browser = self.browser_view(snapshot.phase).map(Box::new);
+        snapshot.target_check = self
+            .target_check
+            .as_ref()
+            .filter(|_| snapshot.phase == Phase::CyclePrep)
+            .map(|c| Box::new(c.view.clone()));
+        snapshot.notes = self.notes.clone();
         snapshot
     }
 
     fn browser_view(&self, phase: Phase) -> Option<BrowserView> {
-        let target = self.state.session.as_ref().and_then(|s| {
-            let first = s.config.questions.get(QuestionSet::CyclePrep).first()?;
-            s.answer(QuestionSet::CyclePrep, &first.id).map(str::to_string)
-        });
+        let target = self.state.session.as_ref().and_then(|s| s.target()).map(str::to_string);
         self.browser.view(phase, target)
     }
 
@@ -258,6 +284,7 @@ impl Daemon {
         self.judge = saved.judge.clone();
         self.reload_browser();
         self.follow_cycle(Utc::now());
+        self.maybe_sharpen();
         self.broadcast(vec![]);
         Ok(saved)
     }
@@ -267,6 +294,16 @@ impl Daemon {
             Request::Status | Request::Subscribe => return Ok(self.snapshot()),
             Request::BrowserTab { url, title } => {
                 self.tab = Some(Tab { url, title, at: Utc::now() });
+                return Ok(self.snapshot());
+            }
+            Request::Note { text } => {
+                self.add_note(&text)?;
+                return Ok(self.snapshot());
+            }
+            Request::ClearNotes { id } => {
+                self.store.clear_notes(id).context("clearing the inbox")?;
+                self.notes = self.store.notes()?;
+                self.broadcast(vec![]);
                 return Ok(self.snapshot());
             }
             Request::Start { cycles } => {
@@ -329,8 +366,72 @@ impl Daemon {
             }
         }
         self.follow_cycle(Utc::now());
+        self.maybe_sharpen();
         self.broadcast(events);
         Ok(())
+    }
+
+    fn add_note(&mut self, text: &str) -> Result<()> {
+        let text = text.trim();
+        anyhow::ensure!(!text.is_empty(), "the note is empty");
+        let text: String = text.chars().take(NOTE_MAX).collect();
+        let session = self.state.session.as_ref();
+        let cycle = session.map(|s| s.cycle).filter(|c| *c > 0);
+        self.store.add_note(&text, Utc::now(), session.map(|s| s.id.as_str()), cycle).context("saving the note")?;
+        self.notes = self.store.notes()?;
+        tracing::info!(notes = self.notes.len(), "note parked");
+        self.broadcast(vec![]);
+        Ok(())
+    }
+
+    /// Check the cycle's target if it's new or changed (during cycle prep, judge on).
+    fn maybe_sharpen(&mut self) {
+        let current = self.state.session.as_ref().filter(|s| s.phase == Phase::CyclePrep && self.judge.sharpens());
+        let Some((session, target)) = current.and_then(|s| Some((s, s.target()?))) else {
+            self.target_check = None;
+            return;
+        };
+        let same = self.target_check.as_ref().is_some_and(|c| {
+            c.session == session.id && c.cycle == session.cycle && c.view.target == target
+        });
+        if same {
+            return;
+        }
+        let brief = TargetBrief::of(session, target);
+        let (session_id, cycle, target) = (session.id.clone(), session.cycle, target.to_string());
+        self.target_check = Some(TargetCheck {
+            session: session_id.clone(),
+            cycle,
+            view: TargetCheckView { target: target.clone(), checking: true, verdict: None, error: None },
+        });
+        tracing::info!(cycle, "checking the cycle target");
+        let (judge, reply) = (self.judge.clone(), self.internal.clone());
+        tokio::spawn(async move {
+            let result = judge::sharpen(&judge, &brief).await;
+            let _ = reply.send(Internal::Sharpened { session: session_id, cycle, target, result });
+        });
+    }
+
+    fn on_sharpened(&mut self, session: String, cycle: u32, target: String, result: Result<TargetVerdict, String>) {
+        let Some(check) = self
+            .target_check
+            .as_mut()
+            .filter(|c| c.session == session && c.cycle == cycle && c.view.target == target)
+        else {
+            return; // The target changed or prep is over.
+        };
+        check.view.checking = false;
+        match result {
+            Ok(v) => {
+                tracing::info!(concrete = v.concrete, reason = %v.reason, "target check");
+                check.view.verdict = Some(v);
+            }
+            Err(e) => {
+                tracing::warn!("target check: {e}");
+                check.view.error = Some(e);
+            }
+        }
+        self.broadcast(vec![]);
     }
 
     /// Pick up edits to `[browser]` (each cycle, and when settings are saved).
@@ -394,6 +495,9 @@ impl Daemon {
                 }
             }
             Internal::Judged { session, cycle, at, result } => self.on_verdict(session, cycle, at, result),
+            Internal::Sharpened { session, cycle, target, result } => {
+                self.on_sharpened(session, cycle, target, result)
+            }
         }
     }
 
@@ -472,6 +576,8 @@ impl Daemon {
         let mut internal = self.internal_rx.take().expect("run once");
         let (samples_tx, mut samples) = mpsc::unbounded_channel();
         activity::spawn_sampler(self.tracking.subscribe(), idle::spawn(), samples_tx);
+        // A restart during cycle prep checks the target again.
+        self.maybe_sharpen();
         let mut ticker = tokio::time::interval(TICK);
         ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {

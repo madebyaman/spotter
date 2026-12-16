@@ -348,6 +348,7 @@ impl Settings {
         set(judge, "interval", human(j.interval.as_secs()));
         set(judge, "notify", j.notify);
         set(judge, "think", j.think);
+        set(judge, "sharpen", j.sharpen);
 
         let out = doc.to_string();
         Settings::parse(&out)?;
