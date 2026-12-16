@@ -94,7 +94,9 @@ install_here() {
 
     if [ "$os" = Linux ]; then
         install -Dm 644 "$here/share/spotter.svg" "$SHARE/icons/hicolor/scalable/apps/spotter.svg"
-        install -Dm 644 "$here/share/spotter.desktop" "$SHARE/applications/spotter.desktop"
+        # Absolute paths: launchers (rofi, ...) get the session's PATH, which often lacks ~/.local/bin.
+        mkdir -p "$SHARE/applications"
+        sed "s|^Exec=spotter|Exec=$BIN/spotter|" "$here/share/spotter.desktop" > "$SHARE/applications/spotter.desktop"
         command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -qtf "$SHARE/icons/hicolor" || true
         command -v update-desktop-database >/dev/null && update-desktop-database -q "$SHARE/applications" || true
 
