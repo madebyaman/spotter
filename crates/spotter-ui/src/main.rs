@@ -6,6 +6,9 @@
 //! settings window instead, `spotter --logs` (`spot logs`) the logs window, and
 //! `spotter --capture` (`spot capture`) the floating capturer for the distraction inbox.
 //!
+//! `spotter daemon` also puts Spotter in the tray on Linux (`tray.rs`): the countdown as a
+//! ring, the controls in its menu.
+//!
 //! The daemon stays its own process so a window crash or a compositor restart never stops a
 //! running cycle's timers.
 //!
@@ -22,6 +25,8 @@ mod now;
 mod reports;
 mod settings;
 mod theme;
+#[cfg(target_os = "linux")]
+mod tray;
 mod widgets;
 
 use std::path::PathBuf;
@@ -42,7 +47,12 @@ const KEYS: (&str, &str, &str) = ("ctrl-,", "ctrl-shift-l", "ctrl-q");
 fn main() {
     let mut args = std::env::args().skip(1).peekable();
     if args.peek().is_some_and(|a| a == "daemon") {
-        if let Err(e) = spotterd::run::main(args.skip(1)) {
+        // The tray icon lives with the daemon, so it's there from login.
+        #[cfg(target_os = "linux")]
+        let on_ready = tray::spawn;
+        #[cfg(not(target_os = "linux"))]
+        let on_ready = |_: &std::path::Path| {};
+        if let Err(e) = spotterd::run::main(args.skip(1), on_ready) {
             eprintln!("spotter daemon: {e:#}");
             std::process::exit(1);
         }

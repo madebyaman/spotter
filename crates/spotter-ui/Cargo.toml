@@ -18,3 +18,7 @@ futures.workspace = true
 gpui-kit.workspace = true
 native-theme-gpui.workspace = true
 serde_json.workspace = true
+tracing.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3", features = ["blocking"] }

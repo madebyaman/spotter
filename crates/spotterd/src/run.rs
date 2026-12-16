@@ -27,13 +27,14 @@ struct Args {
 }
 
 /// Run the daemon until SIGTERM or ctrl-c. `args` are its command line arguments, after
-/// the program name (`--socket`, `--db`, `--config`).
-pub fn main(args: impl IntoIterator<Item = String>) -> Result<()> {
+/// the program name (`--socket`, `--db`, `--config`). `on_ready` runs once the socket is
+/// listening, with its path: the app starts its tray icon there.
+pub fn main(args: impl IntoIterator<Item = String>, on_ready: impl FnOnce(&Path)) -> Result<()> {
     let args = Args::parse_from(std::iter::once("spotter daemon".to_string()).chain(args));
-    tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(run(args))
+    tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(run(args, on_ready))
 }
 
-async fn run(args: Args) -> Result<()> {
+async fn run(args: Args, on_ready: impl FnOnce(&Path)) -> Result<()> {
     let log_error = init_logging().err();
     let socket = args.socket.unwrap_or_else(paths::socket_file);
     let db = args.db.unwrap_or_else(paths::database_file);
@@ -52,6 +53,7 @@ async fn run(args: Args) -> Result<()> {
     tracing::info!(socket = %socket.display(), db = %db.display(), config = %config.display(), "spotterd ready");
 
     let handle = server::spawn(daemon);
+    on_ready(&socket);
     let result = tokio::select! {
         r = server::serve(listener, handle) => r,
         _ = shutdown_signal() => Ok(()),

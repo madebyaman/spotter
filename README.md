@@ -2,7 +2,7 @@
 
 Ultraworking-style work cycles: session prep → (cycle prep → work → review → break)×N → debrief.
 One app, `spotter`: its daemon (`spotter daemon`, started at login) keeps the state and the timers,
-stores everything in SQLite; `spotter` opens the window (and starts the daemon if it isn't running). The `spot` CLI
+stores everything in SQLite and puts Spotter in the tray; `spotter` opens the window. The `spot` CLI
 drives it from a terminal.
 
 ## Install
@@ -31,7 +31,7 @@ To cut a release: `scripts/package.sh` builds `dist/spotter-<os>-<arch>.tar.gz`,
 | `spot`           | CLI.                                                                                          |
 | `spotter-tray`   | macOS menu bar item: countdown and cycle, an orange dot in overtime, a menu to move on/pause (or open the window when a form is next). |
 | `spotter-native-host` | Bridge between the browser extension (`extension/`) and spotterd, over native messaging. |
-| `spotter-ui`     | The `spotter` binary. `spotter daemon` runs the daemon. `spotter` is the GPUI window (`spot open`): a sidebar with Now (a start page when idle; the target over a countdown while working; the current questions as a form), Today, History (week / month / year) and Inbox, and a report per session (copy as Markdown, or delete). Built on gpui-kit, themed from the live OS theme by native-theme-gpui (macOS, GNOME/Adwaita, KDE/Breeze; follows light/dark). Wayland app_id `spotter`. |
+| `spotter-ui`     | The `spotter` binary. `spotter daemon` runs the daemon and, on Linux, the tray icon. `spotter` is the GPUI window (`spot open`): a sidebar with Now (a start page when idle; the target over a countdown while working; the current questions as a form), Today, History (week / month / year) and Inbox, and a report per session (copy as Markdown, or delete). Built on gpui-kit, themed from the live OS theme by native-theme-gpui (macOS, GNOME/Adwaita, KDE/Breeze; follows light/dark). Wayland app_id `spotter`. |
 
 ## Usage
 
@@ -175,7 +175,13 @@ block = ["youtube.com", "reddit.com"]   # subdomains included; read again at eac
 
 See [`extension/README.md`](extension/README.md).
 
-## Menu bar (macOS)
+## Tray
+
+`spotter daemon` puts Spotter in the tray (a StatusNotifierItem: Waybar's `tray` module, KDE, GNOME
+with AppIndicator support...). The icon is Spotter's mark in plain white. Its tooltip has the
+status (`12:34 · 2/6`, the phase, when the timer ends), and its menu moves on, pauses, ends the session, parks a thought and opens
+the window or settings. Left click opens the window; middle click moves on (or opens the window when
+the next step is a form).
 
 **macOS**: run `spotter-tray` for the menu bar item (add it to Login Items to start it with the Mac).
 
@@ -185,7 +191,7 @@ See [`extension/README.md`](extension/README.md).
 `spotter daemon` with `graphical-session.target`. Started that way, it finds Hyprland's socket
 (windows) and the Wayland socket (idle) even without `HYPRLAND_INSTANCE_SIGNATURE`/`WAYLAND_DISPLAY`,
 and retries until the compositor is up. Notifications go through the freedesktop service (swaync,
-mako, dunst...). `systemctl --user status spotter`,
+mako, dunst...). The tray icon needs Waybar's `tray` module. `systemctl --user status spotter`,
 `spot logs` (or `journalctl --user -u spotter` for warnings and errors).
 
 From a checkout, without installing: `cargo build`, then `target/debug/spotter daemon` and

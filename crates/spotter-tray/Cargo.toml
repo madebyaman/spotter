@@ -1,6 +1,6 @@
 [package]
 name = "spotter-tray"
-description = "Spotter in the macOS menu bar."
+description = "Spotter in the macOS menu bar. (On Linux, `spotter daemon` has a tray icon built in.)"
 version.workspace = true
 edition.workspace = true
 
