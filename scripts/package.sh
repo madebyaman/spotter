@@ -50,6 +50,12 @@ if $publish; then
         echo "uncommitted changes; commit before publishing" >&2
         exit 1
     fi
+    # The release is tagged at HEAD, so GitHub must have it (else it answers HTTP 500).
+    git fetch -q origin
+    if [ -z "$(git branch -r --contains HEAD)" ]; then
+        echo "HEAD isn't on GitHub yet; git push first" >&2
+        exit 1
+    fi
     if gh release view "$tag" >/dev/null 2>&1; then
         echo "==> uploading to existing release $tag"
         gh release upload "$tag" "dist/$name.tar.gz" "dist/$name.tar.gz.sha256" --clobber

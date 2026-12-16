@@ -56,16 +56,18 @@ uninstall() {
 
 # Download a release into a temp dir and run its install.sh.
 fetch_and_install() {
-    local tag=$1 arch name tmp url
+    local tag=$1 arch name url
     arch=$(uname -m)
     case "$os" in Linux) name="spotter-linux-$arch" ;; Darwin) name="spotter-darwin-$arch" ;;
         *) echo "unsupported OS: $os" >&2; exit 1 ;; esac
+    # Global, not local: the EXIT trap runs after this function has returned.
     tmp=$(mktemp -d)
-    trap 'rm -rf "$tmp"' EXIT
+    trap 'rm -rf "${tmp:-}"' EXIT
     say "downloading $name (${tag:-latest})"
     if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
         gh release download ${tag:+"$tag"} --repo "$REPO" --dir "$tmp" \
-            --pattern "$name.tar.gz" --pattern "$name.tar.gz.sha256"
+            --pattern "$name.tar.gz" --pattern "$name.tar.gz.sha256" \
+            || { echo "no $name in release ${tag:-latest} of $REPO (published yet?)" >&2; exit 1; }
     else
         if [ -n "$tag" ]; then url="https://github.com/$REPO/releases/download/$tag"
         else url="https://github.com/$REPO/releases/latest/download"; fi
