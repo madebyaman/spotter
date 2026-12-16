@@ -47,8 +47,9 @@ fn unreachable(url: &str, e: &reqwest::Error) -> String {
 pub async fn ask(judge: &JudgeConfig, brief: &Brief) -> Result<Verdict, String> {
     let url = format!("{}/chat/completions", judge.base_url());
     let mut with_schema = true;
+    let mut think = judge.think;
     loop {
-        let body = brief.request(judge.model.trim(), with_schema);
+        let body = brief.request(judge.model.trim(), with_schema, think);
         let response = with_auth(client().post(&url).json(&body), judge)
             .timeout(ASK_TIMEOUT)
             .send()
@@ -56,9 +57,16 @@ pub async fn ask(judge: &JudgeConfig, brief: &Brief) -> Result<Verdict, String> 
             .map_err(|e| unreachable(&url, &e))?;
         let status = response.status();
         let text = response.text().await.map_err(|e| format!("reading the reply from {url}: {e}"))?;
+        let refused = matches!(status, StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY);
+        // Non-reasoning hosted models may refuse `reasoning_effort`: drop it first.
+        if refused && !think {
+            tracing::info!(%status, "the judge's server refused reasoning_effort; retrying without it");
+            think = true;
+            continue;
+        }
         // Some servers don't take `response_format: json_schema`; the prompt asks for the
         // same JSON, so try once more without it.
-        if with_schema && matches!(status, StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY) {
+        if with_schema && refused {
             tracing::info!(%status, "the judge's server refused structured output; retrying without it");
             with_schema = false;
             continue;

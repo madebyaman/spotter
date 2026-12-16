@@ -85,6 +85,7 @@ const JUDGE_EXAMPLE: &str = "\
 # api_key = \"...\"                          # if the server needs one
 # interval = \"5m\"
 # notify = true
+# think = false                            # true lets reasoning models think first (slow)
 ";
 
 /// The browser extension's block list; these are the defaults.

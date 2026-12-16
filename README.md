@@ -75,10 +75,12 @@ model = "llama3.2"
 # api_key = "..."                        # sent as a bearer token, if set
 interval = "5m"
 notify = true
+think = false                            # true lets reasoning models (qwen3, deepseek-r1) think first
 ```
 
 For Ollama: `ollama pull llama3.2` (or any model that follows JSON schemas well), then "Test
-Connection" in the settings. Seeing the window needs **Hyprland** on Linux (spotterd asks its socket;
+Connection" in the settings. Thinking is off by default (`reasoning_effort: "none"`): on a local
+reasoning model like `qwen3.5:9b` that takes a check-in from about a minute to well under a second. Seeing the window needs **Hyprland** on Linux (spotterd asks its socket;
 as a systemd service it finds the running instance on its own) or, on **macOS**, permission for spotterd
 (or the terminal running it) to control System Events, plus Accessibility for window titles.
 

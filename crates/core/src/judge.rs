@@ -15,6 +15,7 @@
 //! # api_key = "..."                        # sent as a bearer token, if set
 //! interval = "5m"
 //! notify = true
+//! think = false                            # let reasoning models think first (slow)
 //! ```
 
 use std::collections::HashMap;
@@ -44,6 +45,10 @@ pub struct JudgeConfig {
     pub interval: Duration,
     /// Show each verdict as a desktop notification.
     pub notify: bool,
+    /// Let reasoning models (qwen3, deepseek-r1, ...) think before answering. Off, requests
+    /// carry `reasoning_effort: "none"`: a verdict in well under a second instead of a
+    /// minute on a local model, and it's a simple call.
+    pub think: bool,
 }
 
 impl Default for JudgeConfig {
@@ -55,6 +60,7 @@ impl Default for JudgeConfig {
             api_key: None,
             interval: Duration::from_secs(5 * 60),
             notify: true,
+            think: false,
         }
     }
 }
@@ -470,7 +476,8 @@ impl Brief {
 
     /// The `/chat/completions` request body. `with_schema` asks for structured output; drop
     /// it for servers that reject `response_format: json_schema`.
-    pub fn request(&self, model: &str, with_schema: bool) -> Value {
+    /// `think: false` asks reasoning models not to think (`reasoning_effort: "none"`).
+    pub fn request(&self, model: &str, with_schema: bool, think: bool) -> Value {
         let mut body = json!({
             "model": model,
             "messages": [
@@ -480,6 +487,9 @@ impl Brief {
             "temperature": 0.4,
             "stream": false,
         });
+        if !think {
+            body["reasoning_effort"] = json!("none");
+        }
         if with_schema {
             body["response_format"] = json!({
                 "type": "json_schema",

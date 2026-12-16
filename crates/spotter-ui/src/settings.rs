@@ -71,6 +71,7 @@ struct Form {
     api_key: Entity<InputState>,
     interval: Entity<InputState>,
     notify: bool,
+    think: bool,
     _edits: Vec<Subscription>,
 }
 
@@ -108,6 +109,7 @@ impl Form {
             api_key,
             interval,
             notify: j.notify,
+            think: j.think,
             _edits: edits,
         }
     }
@@ -140,6 +142,7 @@ impl Form {
             api_key: (!api_key.is_empty()).then_some(api_key),
             interval: Duration::from_secs(mins(&self.interval, "Check every")?),
             notify: self.notify,
+            think: self.think,
         };
         if judge.enabled {
             judge.validate().map_err(|e| match e.to_string() {
@@ -392,6 +395,16 @@ impl SettingsWindow {
                 }
                 this.save(cx);
             }));
+        let think = Switch::new("judge-think")
+            .checked(form.think)
+            .disabled(!judge_on)
+            .accessibility_label("Let the model think")
+            .on_change(cx.listener(|this, on: &bool, _, cx| {
+                if let Some(form) = this.form_mut() {
+                    form.think = *on;
+                }
+                this.save(cx);
+            }));
         let check_status = match &self.check {
             Check::Idle => None,
             Check::Running => Some(Label::new("Checking…").text_color(muted)),
@@ -424,6 +437,13 @@ impl SettingsWindow {
                 row("API key", None, field(&form.api_key, FIELD_WIDTH, cx).disabled(!judge_on), !judge_on, cx),
                 row("Check every", None, minutes_field(&form.interval, !judge_on, cx), !judge_on, cx),
                 row("Notifications", Some("Show each check-in as a notification."), notify, !judge_on, cx),
+                row(
+                    "Let the model think",
+                    Some("Reasoning models think before answering: slower, rarely needed here."),
+                    think,
+                    !judge_on,
+                    cx,
+                ),
                 test.into_any_element(),
             ],
             Some(
