@@ -98,12 +98,25 @@ enum Cmd {
         #[arg(value_enum)]
         action: ClickAction,
     },
+    /// What got done: each session as Markdown, with totals
+    Report {
+        /// day (today), week (the last 7 days) or month (the last 30)
+        #[arg(value_enum, default_value = "day")]
+        range: ReportRange,
+    },
     /// Follow events as they happen
     Watch {
         /// Print raw updates as JSON lines
         #[arg(long)]
         json: bool,
     },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum ReportRange {
+    Day,
+    Week,
+    Month,
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -167,6 +180,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Answer { id: Some(_), value: None, .. } => bail!("give a VALUE, or no arguments to answer interactively"),
         Cmd::Answer { id: None, all, stay, .. } => answer_interactively(&mut client, all, stay)?,
         Cmd::Watch { json } => watch(client, json)?,
+        Cmd::Report { range } => report(&mut client, range)?,
         Cmd::Durations { work, break_ } => {
             if work.is_none() && break_.is_none() {
                 bail!("give --work and/or --break");
@@ -189,6 +203,38 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Open | Cmd::Settings | Cmd::Logs { .. } | Cmd::Bar { .. } | Cmd::Click { .. } | Cmd::Capture => {
             unreachable!("handled before connecting")
         }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------- report
+
+fn report(client: &mut Client, range: ReportRange) -> Result<()> {
+    use spotter_core::report;
+    let days = match range {
+        ReportRange::Day => 1,
+        ReportRange::Week => 7,
+        ReportRange::Month => 30,
+    };
+    let today = Local::now().date_naive();
+    let midnight = |d: chrono::NaiveDate| {
+        d.and_hms_opt(0, 0, 0).and_then(|t| t.and_local_timezone(Local).earliest()).map(|t| t.to_utc())
+    };
+    let (Some(from), Some(to)) = (midnight(today - chrono::Days::new(days - 1)), midnight(today.succ_opt().unwrap_or(today)))
+    else {
+        bail!("couldn't work out the dates");
+    };
+    let sessions: Vec<_> = client.history(from, to)?.into_iter().filter(|s| s.totals().cycles > 0).collect();
+    if sessions.is_empty() {
+        println!("Nothing done yet in this range.");
+        return Ok(());
+    }
+    let t = report::totals(&sessions);
+    let rate = t.hit_rate().map(|r| format!(" · {:.0}% of targets hit", r * 100.0)).unwrap_or_default();
+    println!("# {} focused · {} cycles in {} sessions{rate}\n", report::duration(t.worked_secs), t.cycles, t.sessions);
+    for s in &sessions {
+        let day = s.started_at.with_timezone(&Local).format("%a %-d %b, %H:%M").to_string();
+        println!("{}", s.markdown(&day));
     }
     Ok(())
 }

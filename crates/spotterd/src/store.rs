@@ -14,7 +14,9 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use spotter_core::judge::{Span, VerdictView};
+use spotter_core::config::{Config, QuestionSet};
 use spotter_core::protocol::Note;
+use spotter_core::report::{Answer, CycleReport, Outcome, SessionReport};
 use spotter_core::state::{Event, EventKind, Timestamp};
 
 const SCHEMA_VERSION: i32 = 3;
@@ -258,6 +260,138 @@ impl Store {
             Some(id) => self.conn.execute("DELETE FROM notes WHERE id = ?1", [id])?,
             None => self.conn.execute("DELETE FROM notes", [])?,
         };
+        Ok(())
+    }
+
+    /// Sessions started in `[from, to)`, oldest first, with their cycles, answers and
+    /// verdict counts.
+    pub fn history(&self, from: Timestamp, to: Timestamp) -> Result<Vec<SessionReport>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, started_at, ended_at, status, planned_cycles, config FROM sessions
+             WHERE started_at >= ?1 AND started_at < ?2 ORDER BY started_at",
+        )?;
+        let rows = stmt
+            .query_map(params![from.to_rfc3339(), to.to_rfc3339()], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, Option<u32>>(4)?,
+                    r.get::<_, String>(5)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows.into_iter()
+            .map(|(id, started, ended, status, planned_cycles, config)| {
+                let config: Option<Config> = serde_json::from_str(&config).ok();
+                self.session_report(id, &started, ended.as_deref(), status, planned_cycles, config.as_ref())
+            })
+            .collect()
+    }
+
+    fn session_report(
+        &self,
+        id: String,
+        started: &str,
+        ended: Option<&str>,
+        status: String,
+        planned_cycles: Option<u32>,
+        config: Option<&Config>,
+    ) -> Result<SessionReport> {
+        let first = |set: QuestionSet| config.and_then(|c| c.questions.get(set).first().cloned());
+        // Answers by (set, cycle), in the config's question order.
+        let order = |set: QuestionSet, qid: &str| {
+            config.and_then(|c| c.questions.get(set).iter().position(|q| q.id == qid)).unwrap_or(usize::MAX)
+        };
+        let mut stmt = self.conn.prepare(
+            "SELECT question_set, cycle, question_id, prompt, value FROM answers WHERE session_id = ?1",
+        )?;
+        let mut answers: Vec<(QuestionSet, u32, usize, String, Answer)> = stmt
+            .query_map([&id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?))
+            })?
+            .filter_map(|row| {
+                let (set, cycle, qid, prompt, value) = row.ok()?;
+                let set: QuestionSet = serde_json::from_value(serde_json::Value::String(set)).ok()?;
+                let value = value.trim().to_string();
+                (!value.is_empty()).then(|| (set, cycle, order(set, &qid), qid, Answer { prompt, value }))
+            })
+            .collect();
+        answers.sort_by_key(|(set, cycle, ix, ..)| (*set, *cycle, *ix));
+        let of = |set: QuestionSet, cycle: u32| -> Vec<Answer> {
+            answers.iter().filter(|a| a.0 == set && a.1 == cycle).map(|a| a.4.clone()).collect()
+        };
+        let value_of = |set: QuestionSet, cycle: u32| -> Option<String> {
+            let q = first(set)?;
+            answers.iter().find(|a| a.0 == set && a.1 == cycle && a.3 == q.id).map(|a| a.4.value.clone())
+        };
+
+        let mut stmt = self.conn.prepare(
+            "SELECT idx, status, prep_started_at, work_started_at, worked_secs, planned_work_secs
+             FROM cycles WHERE session_id = ?1 ORDER BY idx",
+        )?;
+        let cycles = stmt
+            .query_map([&id], |r| {
+                Ok((
+                    r.get::<_, u32>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, Option<u64>>(4)?,
+                    r.get::<_, Option<u64>>(5)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let review_q = first(QuestionSet::CycleReview);
+        let cycles = cycles
+            .into_iter()
+            .map(|(idx, status, prep, work, worked_secs, planned_secs)| {
+                let outcome_label = value_of(QuestionSet::CycleReview, idx);
+                let outcome = review_q.as_ref().zip(outcome_label.as_deref()).and_then(|(q, a)| Outcome::of(&q.options, a));
+                let mut verdicts = spotter_core::report::VerdictCounts::default();
+                for v in self.verdicts(&id, idx)? {
+                    verdicts.add(v.status);
+                }
+                Ok(CycleReport {
+                    idx,
+                    status,
+                    prep_started_at: parse_ts(&prep)?,
+                    work_started_at: work.as_deref().map(parse_ts).transpose()?,
+                    worked_secs,
+                    planned_secs,
+                    target: value_of(QuestionSet::CyclePrep, idx),
+                    outcome,
+                    outcome_label,
+                    prep: of(QuestionSet::CyclePrep, idx),
+                    review: of(QuestionSet::CycleReview, idx),
+                    verdicts,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(SessionReport {
+            goal: value_of(QuestionSet::SessionPrep, 0),
+            summary: value_of(QuestionSet::SessionDebrief, 0),
+            prep: of(QuestionSet::SessionPrep, 0),
+            debrief: of(QuestionSet::SessionDebrief, 0),
+            id,
+            started_at: parse_ts(started)?,
+            ended_at: ended.map(parse_ts).transpose()?,
+            status,
+            planned_cycles,
+            cycles,
+        })
+    }
+
+    /// Delete a session and everything recorded in it; its parked thoughts stay, unlinked.
+    pub fn delete_session(&mut self, id: &str) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for table in ["activity", "verdicts", "answers", "cycles", "events"] {
+            tx.execute(&format!("DELETE FROM {table} WHERE session_id = ?1"), [id])?;
+        }
+        tx.execute("UPDATE notes SET session_id = NULL, cycle = NULL WHERE session_id = ?1", [id])?;
+        tx.execute("DELETE FROM sessions WHERE id = ?1", [id])?;
+        tx.commit()?;
         Ok(())
     }
 

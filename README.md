@@ -13,7 +13,7 @@ A background daemon keeps the state and the timers and stores everything in SQLi
 | `spot`           | CLI.                                                                                          |
 | `spotter-tray`   | macOS menu bar item: countdown and cycle, an orange dot in overtime, a menu to move on/pause (or open the window when a form is next). |
 | `spotter-native-host` | Bridge between the browser extension (`extension/`) and spotterd, over native messaging. |
-| `spotter-ui`     | GPUI window (`spot open`): the current questions as a form, a countdown while working or on break. Built on gpui-kit, themed from the live OS theme by native-theme-gpui (macOS, GNOME/Adwaita, KDE/Breeze; follows light/dark). Wayland app_id `spotter`. |
+| `spotter-ui`     | GPUI window (`spot open`): a sidebar with Now (a start page when idle; the target over a countdown while working; the current questions as a form), Today, History (week / month / year) and Inbox, and a report per session (copy as Markdown, or delete). Built on gpui-kit, themed from the live OS theme by native-theme-gpui (macOS, GNOME/Adwaita, KDE/Breeze; follows light/dark). Wayland app_id `spotter`. |
 
 ## Usage
 
@@ -31,7 +31,8 @@ spot cycles 4              # change the plan ("none" = open-ended)
 spot durations --work 50m --break 10m   # this session's lengths, from the next timer on
 spot end                   # wrap up (working → review → debrief)
 spot watch                 # follow events live (rings the bell on time-up)
-spot open                  # the window
+spot open                  # the window: Now, Today, History, Inbox
+spot report [day|week|month]   # what got done, as Markdown
 spot note "look up X"      # park a thought in the distraction inbox
 spot inbox [--clear ID|all]   # list (or clear) parked thoughts
 spot capture               # the floating capturer (bind it to a key)
@@ -98,6 +99,19 @@ target ("work on the README") gets a short question and a suggested rewrite ("Dr
 about 300 words"). The window shows it under the target with a "Use suggestion" button, `spot status`
 prints it and `spot answer` offers it. It's advisory: you can always start anyway. The window sends the
 target as soon as you leave the field, so the check runs while you answer the rest.
+
+## Reports and history
+
+Everything a session records stays in the database, and the window reads it back. **Today** lists
+any day's cycles: each target with how it went (the first cycle review answer: yes / half / no),
+minutes worked and overtime, and what the AI judge said; click a cycle for its prep and review
+answers. **History** shows a week, month or year: focused time per day (or month), the share of
+targets hit, the judge's check-ins, and the sessions. A session's report has its plan, cycles and
+debrief, a button to copy it as Markdown and one to delete it (for test runs; a running session
+can't be deleted). `spot report` prints the same as Markdown.
+
+When idle, the start page offers the last session's missed and half-done targets: pick one and it
+goes into the next cycle's target.
 
 ## Distraction inbox
 

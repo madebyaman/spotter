@@ -13,6 +13,8 @@ mod capture;
 mod inbox;
 mod link;
 mod logs;
+mod now;
+mod reports;
 mod settings;
 mod theme;
 mod widgets;
@@ -112,7 +114,7 @@ fn open_main(socket: PathBuf, cx: &mut App) {
     let options = WindowOptions {
         app_id: Some(APP_ID.into()),
         titlebar: Some(TitlebarOptions { title: Some("Spotter".into()), ..Default::default() }),
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(520.), px(640.)), cx))),
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(900.), px(640.)), cx))),
         window_min_size: Some(size(px(360.), px(320.))),
         ..Default::default()
     };

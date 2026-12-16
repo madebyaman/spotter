@@ -4,6 +4,8 @@
 use std::path::Path;
 
 use spotter_client::{Client, JudgeConfig, Request, Settings};
+use spotter_core::report::SessionReport;
+use spotter_core::state::Timestamp;
 
 /// Send `requests` in order on one connection, stopping at the first error. The
 /// subscription delivers the resulting state.
@@ -31,4 +33,10 @@ pub fn set_settings(socket: &Path, settings: Settings) -> Result<Settings, Strin
 /// `(ok, what happened)`.
 pub fn check_judge(socket: &Path, judge: JudgeConfig) -> Result<(bool, String), String> {
     connect(socket)?.check_judge(judge).map_err(|e| e.to_string())
+}
+
+/// Sessions started in each of `ranges`, on one connection.
+pub fn history(socket: &Path, ranges: &[(Timestamp, Timestamp)]) -> Result<Vec<Vec<SessionReport>>, String> {
+    let mut client = connect(socket)?;
+    ranges.iter().map(|(from, to)| client.history(*from, *to).map_err(|e| e.to_string())).collect()
 }

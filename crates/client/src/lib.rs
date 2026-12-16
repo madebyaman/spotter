@@ -109,6 +109,18 @@ impl Client {
         }
     }
 
+    /// Sessions started in `[from, to)`, oldest first.
+    pub fn history(
+        &mut self,
+        from: spotter_core::state::Timestamp,
+        to: spotter_core::state::Timestamp,
+    ) -> Result<Vec<spotter_core::report::SessionReport>> {
+        match self.call(&Request::History { from, to })? {
+            Response::History { sessions } => Ok(sessions),
+            other => Err(ClientError::Protocol(format!("expected history, got {other:?}"))),
+        }
+    }
+
     pub fn status(&mut self) -> Result<Snapshot> {
         self.request(&Request::Status)
     }

@@ -20,6 +20,7 @@ pub mod config;
 pub mod judge;
 pub mod paths;
 pub mod protocol;
+pub mod report;
 pub mod sharpen;
 pub mod state;
 

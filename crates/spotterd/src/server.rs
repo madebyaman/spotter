@@ -247,6 +247,10 @@ impl Daemon {
                 let saved = self.save_settings(&settings);
                 self.settings_response(saved)
             }
+            Request::History { from, to } => match self.store.history(from, to) {
+                Ok(sessions) => Response::History { sessions },
+                Err(e) => Response::Error { message: format!("{e:#}") },
+            },
             request => match self.try_handle(request) {
                 Ok(snapshot) => Response::Ok { snapshot },
                 Err(e) => Response::Error { message: format!("{e:#}") },
@@ -311,6 +315,14 @@ impl Daemon {
                 self.broadcast(vec![]);
                 return Ok(self.snapshot());
             }
+            Request::DeleteSession { id } => {
+                if self.state.session.as_ref().is_some_and(|s| s.id == id) {
+                    anyhow::bail!("this session is still running; end it first");
+                }
+                self.store.delete_session(&id).context("deleting the session")?;
+                tracing::info!(session = %id, "session deleted");
+                return Ok(self.snapshot());
+            }
             Request::Start { cycles } => {
                 // Read the config fresh so edits apply to the next session.
                 let config = Config::load(&self.config_path)?;
@@ -327,7 +339,9 @@ impl Daemon {
             Request::SetCycles { cycles } => Command::SetPlannedCycles(cycles),
             Request::SetDurations { work_secs, break_secs } => Command::SetDurations { work_secs, break_secs },
             Request::End => Command::End,
-            Request::GetSettings | Request::SetSettings { .. } => unreachable!("handled in `handle`"),
+            Request::GetSettings | Request::SetSettings { .. } | Request::History { .. } => {
+                unreachable!("handled in `handle`")
+            }
             Request::CheckJudge { .. } => anyhow::bail!("check_judge is answered by the connection"),
         };
         let events = state::handle(&self.state, &command, Utc::now())?;

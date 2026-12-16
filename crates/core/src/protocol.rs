@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::browser::BrowserView;
 use crate::config::{QuestionKind, QuestionSet, Settings};
 use crate::judge::{JudgeConfig, JudgeView};
+use crate::report::{Outcome, SessionReport};
 use crate::sharpen::TargetCheckView;
 use crate::state::{Event, Phase, State, TimerKind, Timestamp};
 
@@ -63,6 +64,12 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<i64>,
     },
+    /// Sessions started in `[from, to)`, oldest first, with their cycles and answers.
+    /// Answered with `history`.
+    History { from: Timestamp, to: Timestamp },
+    /// Delete a finished session and everything recorded in it (its parked thoughts stay).
+    /// Answered with `ok`.
+    DeleteSession { id: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,6 +84,8 @@ pub enum Response {
     Settings { settings: Settings, config_path: String },
     /// To `check_judge`: whether the server answered and has the model, in words.
     JudgeCheck { ok: bool, message: String },
+    /// To `history`.
+    History { sessions: Vec<SessionReport> },
 }
 
 /// Everything a client needs to render the current state.
@@ -134,6 +143,12 @@ pub struct SessionView {
     /// The questions for the current phase (empty while working or on break).
     pub question_set: Option<QuestionSet>,
     pub questions: Vec<QuestionView>,
+    /// This cycle's target, once given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// How each cycle so far went, by its review (`None` until reviewed), cycle 1 first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outcomes: Vec<Option<Outcome>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,6 +172,17 @@ pub struct QuestionView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<String>,
     pub answer: Option<String>,
+}
+
+/// Each cycle's outcome, from the first cycle review question's answer.
+fn outcomes(s: &crate::state::Session) -> Vec<Option<Outcome>> {
+    let Some(q) = s.config.questions.get(QuestionSet::CycleReview).first() else { return vec![] };
+    (1..=s.cycle)
+        .map(|c| {
+            let answer = s.answers.get(&(QuestionSet::CycleReview, c, q.id.clone()))?;
+            Outcome::of(&q.options, answer)
+        })
+        .collect()
 }
 
 impl Snapshot {
@@ -200,6 +226,8 @@ impl Snapshot {
                 }),
                 question_set,
                 questions,
+                target: s.target().map(str::to_string),
+                outcomes: outcomes(s),
             }
         });
         Snapshot { protocol: PROTOCOL_VERSION, now, phase: state.phase(), session, judge: None, browser: None, target_check: None, notes: vec![] }
