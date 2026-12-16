@@ -7663,7 +7663,7 @@ dependencies = [
 
 [[package]]
 name = "spot"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -7676,7 +7676,7 @@ dependencies = [
 
 [[package]]
 name = "spotter-client"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chrono",
  "serde_json",
@@ -7686,7 +7686,7 @@ dependencies = [
 
 [[package]]
 name = "spotter-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chrono",
  "humantime",
@@ -7700,7 +7700,7 @@ dependencies = [
 
 [[package]]
 name = "spotter-native-host"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "serde",
@@ -7714,7 +7714,7 @@ dependencies = [
 
 [[package]]
 name = "spotter-tray"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "spotter-client",
  "spotter-core",
@@ -7724,7 +7724,7 @@ dependencies = [
 
 [[package]]
 name = "spotter-ui"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -7741,7 +7741,7 @@ dependencies = [
 
 [[package]]
 name = "spotterd"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "chrono",
