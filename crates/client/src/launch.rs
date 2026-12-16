@@ -49,7 +49,7 @@ fn launch(socket: Option<&Path>, args: &[&str]) -> Result<(), String> {
         use std::os::unix::process::CommandExt as _;
         command.process_group(0);
     }
-    // Reap it when it exits: the tray launches from the long-lived daemon, where an
+    // Reap it when it exits: from a long-lived launcher (the window starting the daemon), an
     // unwaited child would linger as a zombie.
     let reap = |mut child: std::process::Child| {
         std::thread::spawn(move || child.wait());

@@ -1,5 +1,5 @@
-//! What a tray item shows: one short line, a tooltip and the state. Shared by the Linux
-//! tray (`spotter daemon`) and `spotter-tray` (the macOS menu bar), so both always agree.
+//! What the macOS menu bar item (`spotter-tray`) shows: one short line, a tooltip and the
+//! state.
 
 use spotter_core::protocol::SessionView;
 use spotter_core::state::{Phase, TimerKind};
