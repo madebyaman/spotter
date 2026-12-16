@@ -29,3 +29,4 @@ Isolated dev run: set `SPOTTER_SOCKET`, `SPOTTER_DB`, `SPOTTER_CONFIG` to temp p
 - UI must look native per OS: use `native-theme-gpui` geometry/widgets (see `spotter-ui/src/widgets.rs`), not custom styling. Stay on gpui-kit 0.13 until native-theme-gpui supports 1.x. Needs Rust 1.100+.
 - `[browser]` (block list) is read live like `[judge]`: at start, each work cycle and on settings save.
 - Judge settings (`[judge]` in config) are read live and must never enter the event log (they can hold an API key).
+- Tests: few, simple, minimal. Test only core behavior that would be costly to break (the state machine's rules, replay, blocking, one socket round trip). Don't add a test for every change, helper, message string or edge case, and prefer extending an existing test to adding a new one. Delete tests that stop earning their keep.

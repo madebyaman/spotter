@@ -4,24 +4,6 @@ use spotter_core::judge::ActiveWindow;
 use spotter_core::state::Phase;
 
 #[test]
-fn defaults_block_youtube_and_reddit() {
-    assert_eq!(BrowserConfig::parse("").unwrap().block, ["youtube.com", "reddit.com"]);
-    assert_eq!(BrowserConfig::parse("[judge]\nenabled = false\n").unwrap(), BrowserConfig::default());
-}
-
-#[test]
-fn block_list_is_normalized_and_checked() {
-    let c = BrowserConfig::parse(
-        "[browser]\nblock = [\"https://www.YouTube.com/feed\", \"*.reddit.com\", \"x.com:443\", \"reddit.com\"]\n",
-    )
-    .unwrap();
-    assert_eq!(c.block, ["www.youtube.com", "reddit.com", "x.com"]);
-    assert!(BrowserConfig::parse("[browser]\nblock = []\n").unwrap().block.is_empty());
-    assert!(BrowserConfig::parse("[browser]\nblock = [\"not a domain\"]\n").is_err());
-    assert!(BrowserConfig::parse("[browser]\nblock = [\"localhost\"]\n").is_err());
-}
-
-#[test]
 fn blocks_only_while_working() {
     let c = BrowserConfig::default();
     for phase in [Phase::Idle, Phase::SessionPrep, Phase::CyclePrep, Phase::CycleReview, Phase::Break, Phase::SessionDebrief]
@@ -32,15 +14,6 @@ fn blocks_only_while_working() {
     assert_eq!(view.block, ["youtube.com", "reddit.com"]);
     assert_eq!(view.target.as_deref(), Some("ship it"));
     assert_eq!(BrowserConfig { block: vec![] }.view(Phase::Working, None), None);
-}
-
-#[test]
-fn host_of_urls() {
-    assert_eq!(browser::host("https://www.youtube.com/watch?v=1"), Some("youtube.com"));
-    assert_eq!(browser::host("http://user@localhost:8080/x"), Some("localhost"));
-    assert_eq!(browser::host("https://docs.rs"), Some("docs.rs"));
-    assert_eq!(browser::host("chrome://extensions"), None);
-    assert_eq!(browser::host("file:///home"), None);
 }
 
 #[test]

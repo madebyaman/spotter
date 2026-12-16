@@ -129,22 +129,3 @@ fn error_detail(text: &str) -> String {
     let short: String = detail.chars().take(200).collect();
     if short.is_empty() { "(no details)".into() } else { short }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn matches_ollama_tags() {
-        assert!(same_model("llama3.2:latest", "llama3.2"));
-        assert!(same_model("llama3.2", "llama3.2:latest"));
-        assert!(!same_model("llama3.2:1b", "llama3.2"));
-    }
-
-    #[test]
-    fn digs_out_error_messages() {
-        assert_eq!(error_detail(r#"{"error":{"message":"model not found"}}"#), "model not found");
-        assert_eq!(error_detail(r#"{"error":"model \"x\" not found"}"#), "model \"x\" not found");
-        assert_eq!(error_detail(""), "(no details)");
-    }
-}

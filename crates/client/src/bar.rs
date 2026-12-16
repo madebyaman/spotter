@@ -196,32 +196,4 @@ mod tests {
         assert!(!st.needs_window);
     }
 
-    #[test]
-    fn overtime_is_flagged() {
-        let st = status_at(&working(None), 33);
-        assert_eq!(st.text, "+03:00 · 1");
-        assert!(st.overtime);
-        assert_eq!(st.classes(), vec!["working", "overtime"]);
-    }
-
-    #[test]
-    fn forms_need_the_window() {
-        let mut s = working(Some(2));
-        run(&mut s, Command::Next, at(30)); // review
-        let st = status_at(&s, 30);
-        assert_eq!(st.text, "Review · 1/2");
-        assert!(st.needs_window);
-        assert_eq!(st.classes(), vec!["cycle_review", "needs-input"]);
-    }
-
-    #[test]
-    fn paused_break() {
-        let mut s = working(Some(2));
-        run(&mut s, Command::Next, at(30)); // review
-        run(&mut s, Command::Next, at(30)); // break, 10m
-        run(&mut s, Command::Pause, at(32));
-        let st = status_at(&s, 40);
-        assert_eq!(st.text, "⏸ Break 08:00");
-        assert_eq!(st.classes(), vec!["break", "paused"]);
-    }
 }

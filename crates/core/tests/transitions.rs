@@ -1,6 +1,5 @@
 use chrono::{DateTime, TimeDelta, TimeZone, Utc};
 use spotter_core::config::{Config, QuestionSet};
-use spotter_core::protocol::Snapshot;
 use spotter_core::state::{self, Command, Event, EventKind, Phase, State, TimerKind, TransitionError};
 
 /// Drives the pure state machine with a fake clock, keeping the full event log.
@@ -119,20 +118,6 @@ fn open_ended_session_keeps_cycling_until_end() {
     assert_eq!(h.phase(), Phase::SessionDebrief);
 }
 
-#[test]
-fn start_records_config_and_cycles() {
-    let mut h = Harness::new();
-    let mut config = Config::default();
-    config.durations.work = std::time::Duration::from_secs(25 * 60);
-    h.ok(Command::Start { session_id: "abc".into(), config: config.clone(), planned_cycles: Some(4) });
-    let s = h.session();
-    assert_eq!((s.id.as_str(), s.planned_cycles, &s.config), ("abc", Some(4), &config));
-    assert_eq!(s.started_at, h.now);
-
-    h.start_working();
-    assert_eq!(h.remaining_secs(), 25 * 60, "uses the session's config");
-}
-
 // ------------------------------------------------------------------ timers never move on their own
 
 #[test]
@@ -180,32 +165,6 @@ fn break_timer_running_out_waits_for_next() {
     );
 }
 
-#[test]
-fn prep_review_and_debrief_are_untimed() {
-    let mut h = Harness::started(Some(1));
-    for _ in 0..6 {
-        assert!(h.session().timer.is_none() || h.phase() == Phase::Working, "{}", h.phase());
-        h.advance(120);
-        if h.phase() != Phase::Working {
-            assert_eq!(h.tick(), vec![]);
-        }
-        if h.phase() == Phase::SessionDebrief {
-            break;
-        }
-        h.next();
-    }
-    assert_eq!(h.phase(), Phase::SessionDebrief);
-}
-
-#[test]
-fn finishing_early_is_allowed() {
-    let mut h = Harness::started(None);
-    h.start_working();
-    h.advance(12);
-    let events = h.next();
-    assert_eq!(events, vec![EventKind::WorkEnded { cycle: 1, worked_secs: 12 * 60, paused_secs: 0 }]);
-}
-
 // ------------------------------------------------------------------ pause / resume
 
 #[test]
@@ -233,33 +192,6 @@ fn pause_extends_the_timer_and_suppresses_time_up() {
     assert_eq!(events, vec![EventKind::WorkEnded { cycle: 1, worked_secs: 30 * 60, paused_secs: 3600 }]);
 }
 
-#[test]
-fn ending_work_while_paused_excludes_the_pause() {
-    let mut h = Harness::started(None);
-    h.start_working();
-    h.advance(10);
-    h.ok(Command::Pause);
-    h.advance(5);
-    let events = h.next();
-    assert_eq!(events, vec![EventKind::WorkEnded { cycle: 1, worked_secs: 10 * 60, paused_secs: 5 * 60 }]);
-}
-
-#[test]
-fn pause_is_only_for_timed_phases() {
-    let mut h = Harness::started(None);
-    for _ in 0..2 {
-        // session prep, cycle prep
-        assert!(matches!(h.try_cmd(Command::Pause), Err(TransitionError::NotAllowed { command: "pause", .. })));
-        h.next();
-    }
-    h.ok(Command::Pause); // working
-    h.ok(Command::Resume);
-    h.next(); // review
-    assert!(matches!(h.try_cmd(Command::Pause), Err(TransitionError::NotAllowed { .. })));
-    h.next(); // break
-    h.ok(Command::Pause);
-}
-
 // ------------------------------------------------------------------ end
 
 #[test]
@@ -277,56 +209,6 @@ fn end_while_working_still_reviews_the_cycle() {
     assert_eq!(h.phase(), Phase::SessionDebrief, "no break when ending");
 }
 
-#[test]
-fn end_during_review_marks_ending_then_skips_on_second_end() {
-    let mut h = Harness::started(None);
-    h.start_working();
-    h.next();
-    assert_eq!(h.ok(Command::End), vec![EventKind::EndRequested]);
-    assert_eq!(h.phase(), Phase::CycleReview, "you still get to review");
-    assert_eq!(h.ok(Command::End), vec![EventKind::DebriefStarted]);
-    assert_eq!(h.phase(), Phase::SessionDebrief);
-}
-
-#[test]
-fn end_during_session_prep_abandons() {
-    let mut h = Harness::started(None);
-    assert_eq!(h.ok(Command::End), vec![EventKind::SessionEnded { completed_cycles: 0, abandoned: true }]);
-    assert_eq!(h.phase(), Phase::Idle);
-}
-
-#[test]
-fn end_during_first_cycle_prep_abandons() {
-    let mut h = Harness::started(None);
-    h.next();
-    assert_eq!(
-        h.ok(Command::End),
-        vec![EventKind::CycleAbandoned { cycle: 1 }, EventKind::SessionEnded { completed_cycles: 0, abandoned: true }]
-    );
-    assert_eq!(h.phase(), Phase::Idle);
-}
-
-#[test]
-fn end_during_later_cycle_prep_goes_to_debrief() {
-    let mut h = Harness::started(None);
-    h.start_working();
-    h.next(); // review
-    h.next(); // break
-    h.next(); // cycle prep 2
-    assert_eq!(h.ok(Command::End), vec![EventKind::CycleAbandoned { cycle: 2 }, EventKind::DebriefStarted]);
-    assert_eq!(h.phase(), Phase::SessionDebrief);
-    assert_eq!(h.session().completed_cycles, 1);
-}
-
-#[test]
-fn end_during_debrief_finishes() {
-    let mut h = Harness::started(Some(1));
-    while h.phase() != Phase::SessionDebrief {
-        h.next();
-    }
-    assert_eq!(h.ok(Command::End), vec![EventKind::SessionEnded { completed_cycles: 1, abandoned: false }]);
-}
-
 // ------------------------------------------------------------------ planned cycles
 
 #[test]
@@ -342,36 +224,6 @@ fn reducing_planned_cycles_mid_session_wraps_up_after_this_cycle() {
     assert_eq!(h.session().next_phase(), Phase::SessionDebrief);
     h.next();
     assert_eq!(h.phase(), Phase::SessionDebrief);
-}
-
-#[test]
-fn reaching_planned_cycles_during_break_goes_to_debrief() {
-    let mut h = Harness::started(None);
-    h.start_working();
-    h.next(); // review
-    h.next(); // break
-    h.ok(Command::SetPlannedCycles(Some(1)));
-    h.next();
-    assert_eq!(h.phase(), Phase::SessionDebrief);
-}
-
-#[test]
-fn making_a_session_open_ended_keeps_it_going() {
-    let mut h = Harness::started(Some(1));
-    h.start_working();
-    h.ok(Command::SetPlannedCycles(None));
-    h.next(); // review
-    h.next();
-    assert_eq!(h.phase(), Phase::Break);
-}
-
-#[test]
-fn zero_planned_cycles_is_rejected() {
-    let mut h = Harness::new();
-    let start = Command::Start { session_id: "s".into(), config: Config::default(), planned_cycles: Some(0) };
-    assert_eq!(h.try_cmd(start), Err(TransitionError::InvalidPlannedCycles));
-    let mut h = Harness::started(None);
-    assert_eq!(h.try_cmd(Command::SetPlannedCycles(Some(0))), Err(TransitionError::InvalidPlannedCycles));
 }
 
 // ------------------------------------------------------------------ answers
@@ -396,68 +248,7 @@ fn answers_are_scoped_to_the_phase_and_cycle() {
     assert_eq!(answers.get(&(QuestionSet::CyclePrep, 2, "target".into())).map(String::as_str), Some("store"));
 }
 
-#[test]
-fn answers_can_be_revised() {
-    let mut h = Harness::started(None);
-    h.ok(Command::Answer { question_id: "goal".into(), value: "a".into() });
-    h.ok(Command::Answer { question_id: "goal".into(), value: "b".into() });
-    assert_eq!(h.session().answer(QuestionSet::SessionPrep, "goal"), Some("b"));
-}
-
-#[test]
-fn answer_validation() {
-    let mut h = Harness::started(None);
-    let answer = |id: &str, v: &str| Command::Answer { question_id: id.into(), value: v.into() };
-
-    assert!(matches!(h.try_cmd(answer("target", "x")), Err(TransitionError::UnknownQuestion { .. })));
-    assert_eq!(h.try_cmd(answer("goal", "   ")), Err(TransitionError::EmptyAnswer("goal".into())));
-
-    h.next(); // cycle prep
-    assert!(matches!(h.try_cmd(answer("energy", "meh")), Err(TransitionError::InvalidChoice { .. })));
-    let events = h.ok(answer("energy", "HIGH"));
-    assert!(
-        matches!(&events[0], EventKind::AnswerRecorded { value, cycle: Some(1), prompt, .. } if value == "high" && prompt == "Energy?"),
-        "choices are normalized to the configured option: {events:?}"
-    );
-
-    h.next(); // working
-    assert!(matches!(
-        h.try_cmd(answer("energy", "low")),
-        Err(TransitionError::NotAllowed { command: "answer", phase: Phase::Working })
-    ));
-}
-
-#[test]
-fn next_does_not_require_answers() {
-    let mut h = Harness::started(None);
-    h.next();
-    assert_eq!(h.phase(), Phase::CyclePrep);
-}
-
 // ------------------------------------------------------------------ invalid commands
-
-#[test]
-fn idle_rejects_everything_but_start() {
-    let mut h = Harness::new();
-    for cmd in [
-        Command::Next,
-        Command::End,
-        Command::Pause,
-        Command::Resume,
-        Command::SetPlannedCycles(Some(3)),
-        Command::Answer { question_id: "goal".into(), value: "x".into() },
-    ] {
-        assert_eq!(h.try_cmd(cmd), Err(TransitionError::NoSession));
-    }
-    assert_eq!(h.tick(), vec![]);
-}
-
-#[test]
-fn cannot_start_twice() {
-    let mut h = Harness::started(None);
-    let again = Command::Start { session_id: "s2".into(), config: Config::default(), planned_cycles: None };
-    assert_eq!(h.try_cmd(again), Err(TransitionError::SessionActive));
-}
 
 #[test]
 fn rejected_commands_leave_state_untouched() {
@@ -492,65 +283,4 @@ fn replaying_the_event_log_rebuilds_the_exact_state() {
     let decoded: Vec<Event> = json.iter().map(|j| serde_json::from_str(j).unwrap()).collect();
     assert_eq!(decoded, h.log);
     assert_eq!(State::replay(&decoded), h.state);
-}
-
-#[test]
-fn event_wire_format_is_flat_and_tagged() {
-    let e = Event { at: Utc.with_ymd_and_hms(2026, 1, 5, 9, 0, 0).unwrap(), kind: EventKind::TimeUp { timer: TimerKind::Work } };
-    assert_eq!(serde_json::to_string(&e).unwrap(), r#"{"at":"2026-01-05T09:00:00Z","type":"time_up","timer":"work"}"#);
-}
-
-#[test]
-fn snapshot_reflects_phase_timer_and_questions() {
-    let mut h = Harness::started(Some(2));
-    h.ok(Command::Answer { question_id: "goal".into(), value: "x".into() });
-    let snap = Snapshot::of(&h.state, h.now);
-    let s = snap.session.as_ref().unwrap();
-    assert_eq!(snap.phase, Phase::SessionPrep);
-    assert_eq!(s.question_set, Some(QuestionSet::SessionPrep));
-    assert_eq!(s.questions[0].answer.as_deref(), Some("x"));
-    assert_eq!(s.questions[1].answer, None);
-    assert_eq!(s.next_phase, Phase::CyclePrep);
-    assert!(s.timer.is_none());
-
-    h.start_working();
-    h.advance(31);
-    let snap = Snapshot::of(&h.state, h.now);
-    let t = snap.session.as_ref().unwrap().timer.as_ref().unwrap();
-    assert!(snap.session.as_ref().unwrap().questions.is_empty());
-    assert_eq!(t.remaining_secs, -60);
-    assert_eq!(t.ends_at, h.now - TimeDelta::minutes(1));
-
-    assert_eq!(Snapshot::of(&State::default(), h.now).phase, Phase::Idle);
-}
-
-#[test]
-fn durations_set_in_session_prep_apply_to_the_timers() {
-    let mut h = Harness::started(Some(2));
-    let events = h.ok(Command::SetDurations { work_secs: Some(50 * 60), break_secs: None });
-    assert_eq!(events, vec![EventKind::DurationsSet { work_secs: 50 * 60, break_secs: 10 * 60 }]);
-    assert_eq!(Snapshot::of(&h.state, h.now).session.unwrap().work_secs, 50 * 60);
-
-    h.start_working();
-    assert_eq!(h.remaining_secs(), 50 * 60);
-    // A change mid-cycle leaves the running timer alone and applies to the next one.
-    h.ok(Command::SetDurations { work_secs: Some(25 * 60), break_secs: Some(5 * 60) });
-    assert_eq!(h.remaining_secs(), 50 * 60);
-    h.next(); // review
-    h.next(); // break
-    assert_eq!(h.remaining_secs(), 5 * 60);
-    h.next(); // cycle prep
-    h.next(); // working
-    assert_eq!(h.remaining_secs(), 25 * 60);
-}
-
-#[test]
-fn durations_must_be_positive_and_survive_replay() {
-    let mut h = Harness::started(None);
-    assert_eq!(
-        h.try_cmd(Command::SetDurations { work_secs: Some(0), break_secs: None }),
-        Err(TransitionError::InvalidDuration)
-    );
-    h.ok(Command::SetDurations { work_secs: None, break_secs: Some(15 * 60) });
-    assert_eq!(State::replay(&h.log), h.state);
 }

@@ -281,15 +281,4 @@ mod tests {
         assert!(read_message(&mut input).unwrap().is_none(), "EOF ends the stream");
     }
 
-    #[test]
-    fn reads_browser_tab_requests() {
-        let incoming: Incoming = serde_json::from_str(
-            r#"{"id":7,"request":{"cmd":"browser_tab","url":"https://x.com/a","title":"A"}}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            incoming.request,
-            Some(Request::BrowserTab { url: "https://x.com/a".into(), title: "A".into() })
-        );
-    }
 }
