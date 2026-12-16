@@ -65,7 +65,7 @@ fn write_default_config(path: &Path) -> Result<()> {
         "# Spotter config. Every setting is optional; delete anything to get the default back.\n\
          # Changes apply to the next session started.\n\
          # Durations accept e.g. \"30m\", \"1h 15m\", \"90s\".\n\
-         # default_cycles = 6\n\n{}\n{JUDGE_EXAMPLE}",
+         # default_cycles = 6\n\n{}\n{JUDGE_EXAMPLE}\n{BROWSER_EXAMPLE}",
         Config::default().to_toml()
     );
     std::fs::write(path, text).with_context(|| format!("writing default config to {}", path.display()))?;
@@ -85,6 +85,14 @@ const JUDGE_EXAMPLE: &str = "\
 # api_key = \"...\"                          # if the server needs one
 # interval = \"5m\"
 # notify = true
+";
+
+/// The browser extension's block list; these are the defaults.
+const BROWSER_EXAMPLE: &str = "\
+# Browser extension (extension/ in the Spotter repo): sites blocked while you work,
+# subdomains included. `block = []` blocks nothing.
+# [browser]
+# block = [\"youtube.com\", \"reddit.com\"]
 ";
 
 async fn shutdown_signal() {

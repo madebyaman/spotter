@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "Spotter",
+  "version": "0.1.0",
+  "description": "Tells Spotter which sites you visit during a work cycle, and blocks distracting ones while you work.",
+  "minimum_chrome_version": "120",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuwWg8Y7Hd5C2/0NjyBWDvyvbfzuap+0/OHonqivpJRBu+QvxpIOkos31+jDsa9KT2NDe95uuUjDE4AUfxy3OHnpzvJHp+KU6dd4bpubp/0lHEPmXSbP55X24RewCkeut9YSVEREXu1vYvjU1jodhmVGLkoUnxXjF2z9yB8GLxgXaUOqn+AbMJBv/NSpICA8N7ztb1FqSa/e/D0FkyIUJHmVljG7pSNycUsjs4BSptJmXIxHYZqVtkdM2BWGo8nDqcjWXekyByc1hHJfgbY9ZpH4wKLjDpjCgmJr0jpxJcyXc1Jy099GBpAZDLiRVblw31up6Lc40LpFa4yHgi9QNJwIDAQAB",
+  "permissions": ["nativeMessaging", "tabs", "storage", "alarms", "declarativeNetRequestWithHostAccess"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": {
+    "default_title": "Spotter",
+    "default_popup": "popup.html",
+    "default_icon": { "16": "icons/spotter-16.png", "32": "icons/spotter-32.png" }
+  },
+  "icons": {
+    "16": "icons/spotter-16.png",
+    "32": "icons/spotter-32.png",
+    "48": "icons/spotter-48.png",
+    "128": "icons/spotter-128.png"
+  },
+  "web_accessible_resources": [
+    { "resources": ["blocked.html", "blocked.js", "lib/rules.js", "page.css", "icons/spotter.svg"], "matches": ["http://*/*", "https://*/*"] }
+  ],
+  "incognito": "spanning"
+}

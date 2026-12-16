@@ -7675,6 +7675,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "spotter-native-host"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "spotter-client",
+ "spotter-core",
+]
+
+[[package]]
 name = "spotter-tray"
 version = "0.1.0"
 dependencies = [

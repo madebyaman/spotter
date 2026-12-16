@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Spotter</title>
+<link rel="stylesheet" href="page.css">
+<style>
+  body { width: 300px; }
+  header { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  header img { width: 18px; height: 18px; }
+  header strong { flex: 1; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot.ok { background: var(--break); } .dot.bad { background: var(--bad); }
+  main { padding: 12px; display: grid; gap: 10px; }
+  .phase { display: flex; justify-content: space-between; align-items: baseline; }
+  .phase .clock { font-size: 28px; }
+  .target { padding: 8px 10px; background: var(--soft); border-radius: 8px; }
+  .target:empty { display: none; }
+  .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  .actions button { flex: 1; }
+  .blocking { font-size: 12px; }
+  .problem { color: var(--bad); font-size: 12px; white-space: pre-wrap; }
+  .problem:empty { display: none; }
+  code { background: var(--soft); padding: 1px 4px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<header>
+  <img src="icons/spotter.svg" alt="">
+  <strong>Spotter</strong>
+  <span class="dot" id="dot" title=""></span>
+</header>
+<main>
+  <div class="phase">
+    <div><div id="phase">…</div><div class="muted" id="cycle"></div></div>
+    <div class="clock" id="clock"></div>
+  </div>
+  <div class="target" id="target"></div>
+  <div class="actions" id="actions"></div>
+  <div class="blocking muted" id="blocking"></div>
+  <div class="problem" id="problem"></div>
+</main>
+<script type="module" src="popup.js"></script>
+</body>
+</html>

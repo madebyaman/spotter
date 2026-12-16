@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Spotter</title>
+  <!-- A work-cycle ring three-quarters run, around the thing you're focused on. -->
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="#1d2530"/>
+  <circle cx="64" cy="64" r="36" fill="none" stroke="#ffffff" stroke-opacity="0.18" stroke-width="14"/>
+  <path d="M64 28 A36 36 0 1 1 28 64" fill="none" stroke="#ff9f0a" stroke-width="14" stroke-linecap="round"/>
+  <circle cx="64" cy="64" r="11" fill="#ffffff"/>
+</svg>

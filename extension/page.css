@@ -1,0 +1,22 @@
+/* Shared by the popup and the blocked page. System font and colors, light and dark. */
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff; --fg: #1d1d1f; --muted: #6e6e73; --line: #e5e5ea; --soft: #f2f2f7;
+  --accent: #ff9f0a; --work: #0a84ff; --break: #34c759; --bad: #ff3b30;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #1c1c1e; --fg: #f2f2f7; --muted: #98989d; --line: #38383a; --soft: #2c2c2e; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Cantarell, sans-serif; }
+button {
+  font: inherit; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--soft); color: var(--fg); cursor: pointer;
+}
+button:hover:not(:disabled) { border-color: var(--muted); }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: var(--work); border-color: var(--work); color: #fff; }
+.muted { color: var(--muted); }
+.mono { font-family: ui-monospace, "JetBrains Mono", "Cascadia Code", monospace; }
+.clock { font-variant-numeric: tabular-nums; font-weight: 600; letter-spacing: -.02em; }
+.over { color: var(--accent); }

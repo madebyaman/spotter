@@ -10,6 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::browser::BrowserView;
 use crate::config::{QuestionKind, QuestionSet, Settings};
 use crate::judge::{JudgeConfig, JudgeView};
 use crate::state::{Event, Phase, State, TimerKind, Timestamp};
@@ -51,6 +52,9 @@ pub enum Request {
     /// Try a judge config without saving it: reach the server and look for the model.
     /// Answered with `judge_check`.
     CheckJudge { judge: JudgeConfig },
+    /// From the browser extension: the active tab of the browser window last in front.
+    /// While the judge watches, it replaces a browser window's title. Answered with `ok`.
+    BrowserTab { url: String, title: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,6 +83,10 @@ pub struct Snapshot {
     /// judge is on or has said something. Filled in by the daemon.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub judge: Option<Box<JudgeView>>,
+    /// Sites the browser extension blocks right now (while working). Filled in by the
+    /// daemon from `[browser]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser: Option<Box<BrowserView>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,6 +176,6 @@ impl Snapshot {
                 questions,
             }
         });
-        Snapshot { protocol: PROTOCOL_VERSION, now, phase: state.phase(), session, judge: None }
+        Snapshot { protocol: PROTOCOL_VERSION, now, phase: state.phase(), session, judge: None, browser: None }
     }
 }

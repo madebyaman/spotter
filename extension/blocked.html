@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blocked · Spotter</title>
+<link rel="icon" href="icons/spotter.svg">
+<link rel="stylesheet" href="page.css">
+<style>
+  body { min-height: 100vh; display: grid; place-items: center; padding: 16px; background: var(--soft); font-size: 15px; }
+  main { width: 100%; max-width: 520px; background: var(--bg); border: 1px solid var(--line); border-radius: 14px; padding: 28px; text-align: center; }
+  main > img { width: 56px; height: 56px; }
+  h1 { margin: 14px 0 4px; font-size: 21px; }
+  .domain { color: var(--accent); }
+  .clock { font-size: 40px; margin: 12px 0 2px; }
+  .target { margin: 18px 0 0; padding: 12px 14px; background: var(--soft); border-radius: 10px; text-align: left; }
+  .target small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 2px; }
+  .row { display: flex; gap: 8px; justify-content: center; margin-top: 20px; flex-wrap: wrap; }
+  .orig { margin-top: 18px; font-size: 12px; color: var(--muted); word-break: break-all; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <img src="icons/spotter.svg" alt="">
+  <h1><span class="domain" id="domain">This site</span> <span id="tail">is blocked while you work</span></h1>
+  <p class="muted" id="sub">It opens again on your break.</p>
+  <div class="clock" id="clock"></div>
+  <div class="muted" id="cycle"></div>
+  <div class="target" id="targetBox" hidden><small>This cycle</small><span id="target"></span></div>
+  <div class="row">
+    <button id="close">Close tab</button>
+    <button id="open">Open Spotter</button>
+    <button class="primary" id="continue" hidden>Continue to the page</button>
+  </div>
+  <div class="orig" id="orig"></div>
+</main>
+<script type="module" src="blocked.js"></script>
+</body>
+</html>

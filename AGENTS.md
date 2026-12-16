@@ -7,6 +7,8 @@ Spotter: Ultraworking-style work cycles in Rust. Read `README.md` for usage and 
 - `crates/core`: config, state machine (`state.rs`), wire protocol, judge prompt/summary. Pure: no I/O, no clock (time is passed in). Most logic and tests live here.
 - `crates/spotterd`: tokio daemon. One actor (`server.rs`) owns state, SQLite (`store.rs`), timers, activity sampling and the AI judge.
 - `crates/client`: blocking socket client, shared by the CLI, window and tray.
+- `crates/native-host`: `spotter-native-host`, the native messaging bridge from the browser extension to the socket (and its `install`).
+- `extension/`: Chrome MV3 extension, plain JS. Pure logic in `lib/rules.js`, tested with `node --test extension/test/*.test.mjs`. Its ID is pinned by `key` in `manifest.json`; the host allows only that ID.
 - `crates/spot`: CLI. `crates/spotter-ui`: GPUI window + settings. `crates/spotter-tray`: macOS menu bar.
 
 ## Commands
@@ -25,4 +27,5 @@ Isolated dev run: set `SPOTTER_SOCKET`, `SPOTTER_DB`, `SPOTTER_CONFIG` to temp p
 - Keep `core` pure. Every state change is an event: persist, then apply, then broadcast.
 - Target is Fedora + Hyprland; macOS only needs to work.
 - UI must look native per OS: use `native-theme-gpui` geometry/widgets (see `spotter-ui/src/widgets.rs`), not custom styling. Stay on gpui-kit 0.13 until native-theme-gpui supports 1.x. Needs Rust 1.100+.
+- `[browser]` (block list) is read live like `[judge]`: at start, each work cycle and on settings save.
 - Judge settings (`[judge]` in config) are read live and must never enter the event log (they can hold an API key).

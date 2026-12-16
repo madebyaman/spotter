@@ -1,0 +1,12 @@
+[package]
+name = "spotter-native-host"
+description = "Native messaging host: connects the Spotter browser extension to spotterd."
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+spotter-core.workspace = true
+spotter-client.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true

@@ -12,6 +12,7 @@ A background daemon keeps the state and the timers and stores everything in SQLi
 | `spotterd`       | tokio daemon: an actor that owns the state and the SQLite store, plus the Unix socket server. Also runs the AI judge. |
 | `spot`           | CLI.                                                                                          |
 | `spotter-tray`   | macOS menu bar item: countdown and cycle, an orange dot in overtime, a menu to move on/pause (or open the window when a form is next). |
+| `spotter-native-host` | Bridge between the browser extension (`extension/`) and spotterd, over native messaging. |
 | `spotter-ui`     | GPUI window (`spot open`): the current questions as a form, a countdown while working or on break. Built on gpui-kit, themed from the live OS theme by native-theme-gpui (macOS, GNOME/Adwaita, KDE/Breeze; follows light/dark). Wayland app_id `spotter`. |
 
 ## Usage
@@ -76,6 +77,25 @@ Connection" in the settings. Seeing the window needs **Hyprland** on Linux (spot
 as a systemd service it finds the running instance on its own) or, on **macOS**, permission for spotterd
 (or the terminal running it) to control System Events, plus Accessibility for window titles.
 
+## Browser extension
+
+`extension/` is a Chrome extension (Chromium, Brave, Edge and Vivaldi too). While you work it blocks
+distracting sites (YouTube and Reddit by default) with a page showing the time left and your cycle's
+target, and it tells Spotter which site is in front, so the judge sees `Some video · youtube.com`
+rather than just the browser. Its badge counts down the minutes. Breaks unblock everything.
+
+```sh
+cargo install --path crates/native-host && spotter-native-host install
+# chrome://extensions → Developer mode → Load unpacked → extension/
+```
+
+```toml
+[browser]
+block = ["youtube.com", "reddit.com"]   # subdomains included; read again at each cycle
+```
+
+See [`extension/README.md`](extension/README.md).
+
 ## Status bars
 
 Both show the same line (`12:34 · 2/6`, `⏸ 12:34 · 2/6`, `Break 04:10`, `Review · 2/6`,
@@ -123,6 +143,7 @@ Newline-delimited JSON over the socket, one response per request:
 {"cmd":"next"}  {"cmd":"pause"}  {"cmd":"resume"}  {"cmd":"set_cycles","cycles":null}  {"cmd":"end"}
 {"cmd":"status"}               {"cmd":"subscribe"}
 {"cmd":"get_settings"}         {"cmd":"set_settings","settings":{...}}    {"cmd":"check_judge","judge":{...}}
+{"cmd":"browser_tab","url":"...","title":"..."}
 ```
 
 Responses are `{"type":"ok","snapshot":{...}}` or `{"type":"error","message":"..."}`. After `subscribe`, the
@@ -130,7 +151,8 @@ connection also receives `{"type":"update","events":[...],"snapshot":{...}}` on 
 Settings requests answer `{"type":"settings","settings":{...},"config_path":"..."}`; `check_judge` answers
 `{"type":"judge_check","ok":true,"message":"..."}`. The snapshot carries the phase, the current questions with their answers, `next_phase` and the timer's
 `ends_at`, so a UI renders it as-is and counts down locally, and while working (or reviewing) with the judge
-on, `judge`: the latest verdict, whether a check is in flight, and the last error.
+on, `judge`: the latest verdict, whether a check is in flight, and the last error. While working, `browser`
+lists the sites to block (`block`) and the cycle's `target`.
 
 ## Storage
 

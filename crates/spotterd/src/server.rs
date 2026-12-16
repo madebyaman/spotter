@@ -6,13 +6,18 @@
 //! and, every `judge.interval` of working time, spawns a request to the judge's server.
 //! The verdict comes back to the actor, which stores it, shows it in snapshots and, if
 //! asked to, as a desktop notification.
+//!
+//! The browser extension (through `spotter-native-host`) reports the active tab, which
+//! refines browser windows in those samples, and blocks the sites that snapshots list
+//! while working (`[browser]`, read live like `[judge]`).
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use chrono::{TimeDelta, Utc};
-use spotter_core::config::{Config, Settings};
+use spotter_core::browser::{self, BrowserConfig, BrowserView, Tab};
+use spotter_core::config::{Config, QuestionSet, Settings};
 use spotter_core::judge::{self as judging, Brief, JudgeConfig, JudgeView, Span, Verdict, VerdictView};
 use spotter_core::protocol::{Request, Response, Snapshot};
 use spotter_core::state::{self, Command, Event, EventKind, Phase, State, Timestamp};
@@ -135,6 +140,9 @@ pub struct Daemon {
     store: Store,
     config_path: PathBuf,
     judge: JudgeConfig,
+    browser: BrowserConfig,
+    /// The browser extension's latest report.
+    tab: Option<Tab>,
     watch: Option<Watch>,
     updates: broadcast::Sender<Response>,
     tracking: watch::Sender<bool>,
@@ -156,6 +164,10 @@ impl Daemon {
             tracing::warn!("judge settings: {e}; the judge is off");
             JudgeConfig::default()
         });
+        let browser = BrowserConfig::load(&config_path).unwrap_or_else(|e| {
+            tracing::warn!("browser settings: {e}; blocking the default sites");
+            BrowserConfig::default()
+        });
         let (updates, _) = broadcast::channel(256);
         let (internal, internal_rx) = mpsc::unbounded_channel();
         let mut daemon = Daemon {
@@ -163,6 +175,8 @@ impl Daemon {
             store,
             config_path,
             judge,
+            browser,
+            tab: None,
             watch: None,
             updates,
             tracking: watch::Sender::new(false),
@@ -176,7 +190,16 @@ impl Daemon {
     fn snapshot(&self) -> Snapshot {
         let mut snapshot = Snapshot::of(&self.state, Utc::now());
         snapshot.judge = self.judge_view(snapshot.phase);
+        snapshot.browser = self.browser_view(snapshot.phase).map(Box::new);
         snapshot
+    }
+
+    fn browser_view(&self, phase: Phase) -> Option<BrowserView> {
+        let target = self.state.session.as_ref().and_then(|s| {
+            let first = s.config.questions.get(QuestionSet::CyclePrep).first()?;
+            s.answer(QuestionSet::CyclePrep, &first.id).map(str::to_string)
+        });
+        self.browser.view(phase, target)
     }
 
     fn judge_view(&self, phase: Phase) -> Option<Box<JudgeView>> {
@@ -233,6 +256,7 @@ impl Daemon {
         let saved = Settings::parse(&text)?;
         tracing::info!(path = %self.config_path.display(), judge = saved.judge.enabled, "settings saved");
         self.judge = saved.judge.clone();
+        self.reload_browser();
         self.follow_cycle(Utc::now());
         self.broadcast(vec![]);
         Ok(saved)
@@ -241,6 +265,10 @@ impl Daemon {
     fn try_handle(&mut self, request: Request) -> Result<Snapshot> {
         let command = match request {
             Request::Status | Request::Subscribe => return Ok(self.snapshot()),
+            Request::BrowserTab { url, title } => {
+                self.tab = Some(Tab { url, title, at: Utc::now() });
+                return Ok(self.snapshot());
+            }
             Request::Start { cycles } => {
                 // Read the config fresh so edits apply to the next session.
                 let config = Config::load(&self.config_path)?;
@@ -293,11 +321,20 @@ impl Daemon {
                     Ok(judge) => self.judge = judge,
                     Err(e) => tracing::warn!("judge settings: {e}; keeping the previous ones"),
                 }
+                self.reload_browser();
             }
         }
         self.follow_cycle(Utc::now());
         self.broadcast(events);
         Ok(())
+    }
+
+    /// Pick up edits to `[browser]` (each cycle, and when settings are saved).
+    fn reload_browser(&mut self) {
+        match BrowserConfig::load(&self.config_path) {
+            Ok(browser) => self.browser = browser,
+            Err(e) => tracing::warn!("browser settings: {e}; keeping the previous ones"),
+        }
     }
 
     fn broadcast(&self, events: Vec<Event>) {
@@ -338,7 +375,10 @@ impl Daemon {
 
     fn on_internal(&mut self, message: Internal) {
         match message {
-            Internal::Sample(sample) => {
+            Internal::Sample(mut sample) => {
+                if let Ok(Some(window)) = sample.window {
+                    sample.window = Ok(Some(browser::refine(window, self.tab.as_ref(), sample.at)));
+                }
                 if *self.tracking.borrow()
                     && let Some(watch) = &mut self.watch
                 {
