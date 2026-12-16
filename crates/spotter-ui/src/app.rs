@@ -358,11 +358,19 @@ impl Render for SpotterWindow {
 impl SpotterWindow {
     /// Linux only: on macOS, settings live in the menu bar (Spotter → Settings…, ⌘,).
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        h_flex().justify_end().child(
-            widgets::button("preferences", settings::TITLE, false, false, cx)
-                .tooltip("Ctrl+,")
-                .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::OpenSettings), cx)),
-        )
+        h_flex()
+            .justify_end()
+            .gap_2()
+            .child(
+                widgets::button("logs", crate::logs::TITLE, false, false, cx)
+                    .tooltip("Ctrl+Shift+L")
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::OpenLogs), cx)),
+            )
+            .child(
+                widgets::button("preferences", settings::TITLE, false, false, cx)
+                    .tooltip("Ctrl+,")
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::OpenSettings), cx)),
+            )
     }
 
     fn render_snapshot(&self, live: &Live, cx: &mut Context<Self>) -> impl IntoElement + use<> {

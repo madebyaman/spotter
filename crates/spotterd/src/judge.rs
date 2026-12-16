@@ -46,22 +46,33 @@ fn unreachable(url: &str, e: &reqwest::Error) -> String {
 
 /// Ask for a verdict on `brief`.
 pub async fn ask(judge: &JudgeConfig, brief: &Brief) -> Result<Verdict, String> {
-    let content = chat(judge, |with_schema, think| brief.request(judge.model.trim(), with_schema, think)).await?;
+    let content =
+        chat(judge, "judge", |with_schema, think| brief.request(judge.model.trim(), with_schema, think)).await?;
     parse_verdict(&content)
 }
 
 /// Ask whether a cycle target is concrete.
 pub async fn sharpen(judge: &JudgeConfig, brief: &TargetBrief) -> Result<TargetVerdict, String> {
-    let content = chat(judge, |with_schema, think| brief.request(judge.model.trim(), with_schema, think)).await?;
+    let content =
+        chat(judge, "target check", |with_schema, think| brief.request(judge.model.trim(), with_schema, think)).await?;
     sharpen::parse(&content)
 }
 
 /// One `/chat/completions` call; `body(with_schema, think)` builds the request. Returns the
-/// reply's message text.
-async fn chat(judge: &JudgeConfig, body: impl Fn(bool, bool) -> Value) -> Result<String, String> {
+/// reply's message text. Logs both prompts and the reply (never the API key) as `what`.
+async fn chat(judge: &JudgeConfig, what: &str, body: impl Fn(bool, bool) -> Value) -> Result<String, String> {
     let url = format!("{}/chat/completions", judge.base_url());
     let mut with_schema = true;
     let mut think = judge.think;
+    let started = std::time::Instant::now();
+    let first = body(with_schema, think);
+    tracing::info!(
+        model = %judge.model.trim(),
+        url = %url,
+        system = first["messages"][0]["content"].as_str().unwrap_or_default(),
+        prompt = first["messages"][1]["content"].as_str().unwrap_or_default(),
+        "{what}: request",
+    );
     loop {
         let body = body(with_schema, think);
         let response = with_auth(client().post(&url).json(&body), judge)
@@ -93,6 +104,7 @@ async fn chat(judge: &JudgeConfig, body: impl Fn(bool, bool) -> Value) -> Result
         let content = json["choices"][0]["message"]["content"]
             .as_str()
             .ok_or_else(|| format!("{url}'s reply has no message: {}", error_detail(&text)))?;
+        tracing::info!(ms = started.elapsed().as_millis() as u64, reply = content, "{what}: reply");
         return Ok(content.to_string());
     }
 }

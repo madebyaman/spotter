@@ -1,7 +1,7 @@
 # systemd user unit (Fedora + Hyprland).
 #   cp contrib/spotterd.service ~/.config/systemd/user/
 #   systemctl --user daemon-reload && systemctl --user enable --now spotterd
-#   journalctl --user -u spotterd -f
+#   spot logs                      (the full log; the journal gets warnings and errors)
 #
 # Starts with the graphical session, so it can see windows (Hyprland's socket), idle
 # time (Wayland) and show notifications. It finds Hyprland and the Wayland socket on its

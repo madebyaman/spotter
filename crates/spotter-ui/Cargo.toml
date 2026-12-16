@@ -16,3 +16,4 @@ chrono.workspace = true
 futures.workspace = true
 gpui-kit.workspace = true
 native-theme-gpui.workspace = true
+serde_json.workspace = true

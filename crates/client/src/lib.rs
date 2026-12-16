@@ -16,7 +16,7 @@ pub mod follow;
 pub mod launch;
 
 pub use follow::{Followed, Live, follow};
-pub use launch::{open_capture, open_settings, open_window};
+pub use launch::{open_capture, open_logs, open_settings, open_window};
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;

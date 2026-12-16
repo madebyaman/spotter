@@ -7,6 +7,7 @@ use spotter_core::paths;
 use spotterd::server::{self, Daemon};
 use spotterd::store::Store;
 use tracing_subscriber::EnvFilter;
+use tracing_subscriber::prelude::*;
 
 /// Spotter daemon: runs work-cycle sessions, keeps the timers, stores everything locally.
 #[derive(Parser)]
@@ -25,11 +26,7 @@ struct Args {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
-        .with_target(false)
-        .init();
-
+    let log_error = init_logging().err();
     let args = Args::parse();
     let socket = args.socket.unwrap_or_else(paths::socket_file);
     let db = args.db.unwrap_or_else(paths::database_file);
@@ -42,6 +39,9 @@ async fn main() -> Result<()> {
     let store = Store::open(&db)?;
     let daemon = Daemon::new(store, config.clone())?;
     let listener = server::bind(&socket)?;
+    if let Some(e) = log_error {
+        tracing::warn!("not writing a log file: {e:#}");
+    }
     tracing::info!(socket = %socket.display(), db = %db.display(), config = %config.display(), "spotterd ready");
 
     let handle = server::spawn(daemon);
@@ -52,6 +52,51 @@ async fn main() -> Result<()> {
     let _ = std::fs::remove_file(&socket);
     tracing::info!("spotterd stopped");
     result
+}
+
+/// Log files kept: one a day, so a week.
+const LOG_DAYS: usize = 7;
+
+/// Log to a daily file in [`paths::log_dir`] (JSON lines, what the Logs window reads) and
+/// to stderr: everything on a terminal; under systemd, where stderr is the journal, only
+/// warnings and errors. `RUST_LOG` sets the level (default `info`). Without the file,
+/// stderr gets everything.
+fn init_logging() -> Result<()> {
+    use std::io::IsTerminal as _;
+    let level = || EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    let file = open_log(&paths::log_dir());
+    let stderr_level = if std::io::stderr().is_terminal() || file.is_err() { level() } else { EnvFilter::new("warn") };
+    let (file, error) = match file {
+        Ok(file) => (Some(file), None),
+        Err(e) => (None, Some(e)),
+    };
+    let file = file.map(|file| {
+        tracing_subscriber::fmt::layer()
+            .json()
+            .flatten_event(true)
+            .with_current_span(false)
+            .with_span_list(true)
+            .with_target(false)
+            .with_writer(file)
+            .with_filter(level())
+    });
+    let stderr = tracing_subscriber::fmt::layer().with_target(false).with_writer(std::io::stderr).with_filter(stderr_level);
+    tracing_subscriber::registry().with(file).with(stderr).init();
+    error.map_or(Ok(()), Err)
+}
+
+fn open_log(dir: &Path) -> Result<tracing_appender::rolling::RollingFileAppender> {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    // Window titles and URLs: for this user only.
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    tracing_appender::rolling::RollingFileAppender::builder()
+        .rotation(tracing_appender::rolling::Rotation::DAILY)
+        .filename_prefix("spotterd")
+        .filename_suffix("log")
+        .max_log_files(LOG_DAYS)
+        .build(dir)
+        .with_context(|| format!("opening a log file in {}", dir.display()))
 }
 
 fn write_default_config(path: &Path) -> Result<()> {

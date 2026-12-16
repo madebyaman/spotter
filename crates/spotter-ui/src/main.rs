@@ -1,16 +1,18 @@
 //! `spotter-ui`: the Spotter window. Connects to spotterd's socket (`SPOTTER_SOCKET` or the
 //! default path), shows the current phase's questions as a form and a countdown while working
 //! or on break. Usually launched with `spot open`; `spotter-ui --settings` (`spot settings`)
-//! opens the settings window instead, and `spotter-ui --capture` (`spot capture`) the
-//! floating capturer for the distraction inbox.
+//! opens the settings window instead, `spotter-ui --logs` (`spot logs`) the logs window, and
+//! `spotter-ui --capture` (`spot capture`) the floating capturer for the distraction inbox.
 //!
 //! Settings open the platform's way: Spotter → Settings… (⌘,) in the macOS menu bar; on
-//! Linux, the Preferences button in the window, or Ctrl+,.
+//! Linux, the Preferences button in the window, or Ctrl+,. Logs likewise: Spotter → Logs
+//! (⇧⌘L), or the Logs button (Ctrl+Shift+L).
 
 mod app;
 mod capture;
 mod inbox;
 mod link;
+mod logs;
 mod settings;
 mod theme;
 mod widgets;
@@ -23,17 +25,18 @@ use native_theme_gpui::icons::WidgetIcons;
 /// Wayland app_id (and X11 WM_CLASS), for compositor rules such as Hyprland's `windowrule`.
 pub const APP_ID: &str = "spotter";
 
-gpui_kit::actions!(spotter, [OpenSettings, Quit]);
+gpui_kit::actions!(spotter, [OpenSettings, OpenLogs, Quit]);
 
 #[cfg(target_os = "macos")]
-const KEYS: (&str, &str) = ("cmd-,", "cmd-q");
+const KEYS: (&str, &str, &str) = ("cmd-,", "cmd-shift-l", "cmd-q");
 #[cfg(not(target_os = "macos"))]
-const KEYS: (&str, &str) = ("ctrl-,", "ctrl-q");
+const KEYS: (&str, &str, &str) = ("ctrl-,", "ctrl-shift-l", "ctrl-q");
 
 fn main() {
     let socket = spotter_core::paths::socket_file();
     let settings_only = std::env::args().skip(1).any(|a| a == "--settings");
     let capture = std::env::args().skip(1).any(|a| a == "--capture");
+    let logs_only = std::env::args().skip(1).any(|a| a == "--logs");
     // A second press of the capture key while it's open does nothing.
     let _capturing = if capture {
         match capture_lock(&socket) {
@@ -49,7 +52,12 @@ fn main() {
         theme::install_icons(icons, cx);
         theme::install(cx);
 
-        cx.bind_keys([KeyBinding::new(KEYS.0, OpenSettings, None), KeyBinding::new(KEYS.1, Quit, None)]);
+        cx.bind_keys([
+            KeyBinding::new(KEYS.0, OpenSettings, None),
+            KeyBinding::new(KEYS.1, OpenLogs, None),
+            KeyBinding::new(KEYS.2, Quit, None),
+        ]);
+        cx.on_action(|_: &OpenLogs, cx| logs::open(cx));
         cx.on_action({
             let socket = socket.clone();
             move |_: &OpenSettings, cx| settings::open(socket.clone(), cx)
@@ -60,6 +68,7 @@ fn main() {
             name: "Spotter".into(),
             items: vec![
                 MenuItem::action("Settings…", OpenSettings),
+                MenuItem::action("Logs", OpenLogs),
                 MenuItem::separator(),
                 MenuItem::action("Quit Spotter", Quit),
             ],
@@ -68,6 +77,8 @@ fn main() {
 
         if capture {
             capture::open(socket.clone(), cx);
+        } else if logs_only {
+            logs::open(cx);
         } else if settings_only {
             settings::open(socket.clone(), cx);
         } else {

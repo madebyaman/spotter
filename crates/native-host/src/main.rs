@@ -51,12 +51,48 @@ fn main() {
             Ok(())
         }
         // Started by the browser: `chrome-extension://<id>/` (and, on Windows, a window handle).
-        _ => serve(),
+        _ => {
+            init_logging();
+            tracing::info!(origin = args.first().map(String::as_str).unwrap_or_default(), "browser extension connected");
+            let result = serve();
+            tracing::info!("browser extension disconnected");
+            result
+        }
     };
     if let Err(e) = result {
+        tracing::error!("{e:#}");
         eprintln!("spotter-native-host: {e:#}");
         std::process::exit(1);
     }
+}
+
+/// Log to a daily file beside spotterd's (the browser keeps a host's stderr to itself), in
+/// the same JSON lines, so the Logs window shows both. Best effort: no file, no log.
+fn init_logging() {
+    use tracing_subscriber::prelude::*;
+    let dir = spotter_core::paths::log_dir();
+    let Ok(file) = std::fs::create_dir_all(&dir).map_err(drop).and_then(|()| {
+        tracing_appender::rolling::RollingFileAppender::builder()
+            .rotation(tracing_appender::rolling::Rotation::DAILY)
+            .filename_prefix("native-host")
+            .filename_suffix("log")
+            .max_log_files(7)
+            .build(&dir)
+            .map_err(drop)
+    }) else {
+        return;
+    };
+    let level = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    let layer = tracing_subscriber::fmt::layer()
+        .json()
+        .flatten_event(true)
+        .with_current_span(false)
+        .with_span_list(true)
+        .with_target(false)
+        .with_writer(file)
+        .with_filter(level);
+    tracing_subscriber::registry().with(layer).init();
 }
 
 // ---------- the bridge ----------
@@ -93,7 +129,10 @@ struct Incoming {
 
 fn handle(incoming: Incoming, client: &mut Option<Client>) -> Value {
     let result = match (incoming.request, incoming.open.as_deref()) {
-        (Some(request), _) => call(client, &request),
+        (Some(request), _) => {
+            tracing::debug!(?request, "request");
+            call(client, &request)
+        }
         (None, Some("window")) => spotter_client::open_window(None),
         (None, Some("settings")) => spotter_client::open_settings(None),
         (None, Some(other)) => Err(format!("can't open `{other}`")),
@@ -101,7 +140,10 @@ fn handle(incoming: Incoming, client: &mut Option<Client>) -> Value {
     };
     match result {
         Ok(()) => json!({"type": "reply", "id": incoming.id, "ok": true}),
-        Err(message) => json!({"type": "reply", "id": incoming.id, "ok": false, "message": message}),
+        Err(message) => {
+            tracing::warn!("request failed: {message}");
+            json!({"type": "reply", "id": incoming.id, "ok": false, "message": message})
+        }
     }
 }
 
@@ -130,6 +172,9 @@ fn follow() {
     loop {
         let error = match Client::connect_to(&socket()).and_then(Client::subscribe) {
             Ok((snapshot, updates)) => {
+                if last_offline.is_some() {
+                    tracing::info!("spotterd is back");
+                }
                 last_offline = None;
                 if write_message(&json!({"type": "state", "snapshot": snapshot})).is_err() {
                     return;
@@ -153,6 +198,7 @@ fn follow() {
             Err(e) => e.to_string(),
         };
         if last_offline.as_ref() != Some(&error) {
+            tracing::warn!("spotterd unreachable: {error}");
             if write_message(&json!({"type": "offline", "message": error})).is_err() {
                 return;
             }

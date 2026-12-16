@@ -17,6 +17,11 @@ pub fn open_settings(socket: Option<&Path>) -> Result<(), String> {
     launch(socket, &["--settings"])
 }
 
+/// Launch `spotter-ui --logs`: the logs window on its own.
+pub fn open_logs(socket: Option<&Path>) -> Result<(), String> {
+    launch(socket, &["--logs"])
+}
+
 /// Launch `spotter-ui --capture`: the floating capturer for the distraction inbox.
 pub fn open_capture(socket: Option<&Path>) -> Result<(), String> {
     launch(socket, &["--capture"])

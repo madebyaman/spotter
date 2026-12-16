@@ -32,6 +32,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::MissedTickBehavior;
+use tracing::Instrument as _;
 
 use crate::activity::{self, Sample};
 use crate::store::Store;
@@ -113,6 +114,7 @@ impl Watch {
         }
         self.save_open(store);
         if let Some(w) = window {
+            tracing::info!(app = %w.app, title = %w.title, "front window");
             self.spans.push(Span { app: w.app, title: w.title, start: at, end: at });
         }
     }
@@ -293,6 +295,9 @@ impl Daemon {
         let command = match request {
             Request::Status | Request::Subscribe => return Ok(self.snapshot()),
             Request::BrowserTab { url, title } => {
+                if self.tab.as_ref().is_none_or(|t| t.url != url) {
+                    tracing::info!(url = %url, title = %title, "browser tab");
+                }
                 self.tab = Some(Tab { url, title, at: Utc::now() });
                 return Ok(self.snapshot());
             }
@@ -350,7 +355,7 @@ impl Daemon {
         };
         self.store.append(&session_id, &events).context("saving to the database")?;
         for event in &events {
-            tracing::info!(event = event.kind.name(), "{}", serde_json::to_string(&event.kind)?);
+            tracing::info!(detail = %serde_json::to_string(&event.kind)?, "{}", event.kind.name());
             state::apply(&mut self.state, event);
             if let (EventKind::TimeUp { timer }, Some(session)) = (&event.kind, &self.state.session) {
                 let (title, body) = notify::time_up(session, *timer);
@@ -361,6 +366,9 @@ impl Daemon {
                 match JudgeConfig::load(&self.config_path) {
                     Ok(judge) => self.judge = judge,
                     Err(e) => tracing::warn!("judge settings: {e}; keeping the previous ones"),
+                }
+                if !self.judge.enabled {
+                    tracing::info!("the AI judge is off: windows aren't watched this cycle");
                 }
                 self.reload_browser();
             }
@@ -404,12 +412,15 @@ impl Daemon {
             cycle,
             view: TargetCheckView { target: target.clone(), checking: true, verdict: None, error: None },
         });
-        tracing::info!(cycle, "checking the cycle target");
+        tracing::info!("checking the cycle target");
         let (judge, reply) = (self.judge.clone(), self.internal.clone());
-        tokio::spawn(async move {
-            let result = judge::sharpen(&judge, &brief).await;
-            let _ = reply.send(Internal::Sharpened { session: session_id, cycle, target, result });
-        });
+        tokio::spawn(
+            async move {
+                let result = judge::sharpen(&judge, &brief).await;
+                let _ = reply.send(Internal::Sharpened { session: session_id, cycle, target, result });
+            }
+            .in_current_span(),
+        );
     }
 
     fn on_sharpened(&mut self, session: String, cycle: u32, target: String, result: Result<TargetVerdict, String>) {
@@ -469,7 +480,10 @@ impl Daemon {
             // Close the growing span: the next sample (after a resume) starts a new one.
             watch.save_open(&self.store);
         }
-        self.tracking.send_if_modified(|on| std::mem::replace(on, tracking) != tracking);
+        if self.tracking.send_if_modified(|on| std::mem::replace(on, tracking) != tracking) {
+            let what = if tracking { "watching the front window" } else { "stopped watching the front window" };
+            tracing::info!(every = ?activity::SAMPLE, "{what}");
+        }
     }
 
     fn worked_secs(&self, now: Timestamp) -> Option<i64> {
@@ -533,15 +547,17 @@ impl Daemon {
             return;
         }
         watch.checking = true;
-        tracing::info!(cycle = session.cycle, rows = brief.recent.len(), "asking the judge");
-        tracing::debug!("judge brief:\n{}", brief.prompt());
+        tracing::info!(rows = brief.recent.len(), "asking the judge");
 
         let (judge, reply) = (self.judge.clone(), self.internal.clone());
         let (session, cycle) = (watch.session.clone(), watch.cycle);
-        tokio::spawn(async move {
-            let result = judge::ask(&judge, &brief).await;
-            let _ = reply.send(Internal::Judged { session, cycle, at: Utc::now(), result });
-        });
+        tokio::spawn(
+            async move {
+                let result = judge::ask(&judge, &brief).await;
+                let _ = reply.send(Internal::Judged { session, cycle, at: Utc::now(), result });
+            }
+            .in_current_span(),
+        );
         self.broadcast(vec![]);
     }
 
@@ -572,6 +588,14 @@ impl Daemon {
         self.broadcast(vec![]);
     }
 
+    /// Tags every log line with the current cycle, like a request id.
+    fn cycle_span(&self) -> tracing::Span {
+        match &self.state.session {
+            Some(s) if s.cycle > 0 => tracing::info_span!("cycle", n = s.cycle),
+            _ => tracing::Span::none(),
+        }
+    }
+
     async fn run(mut self, mut jobs: mpsc::Receiver<Job>) {
         let mut internal = self.internal_rx.take().expect("run once");
         let (samples_tx, mut samples) = mpsc::unbounded_channel();
@@ -583,12 +607,12 @@ impl Daemon {
         loop {
             tokio::select! {
                 job = jobs.recv() => match job {
-                    Some((request, reply)) => { let _ = reply.send(self.handle(request)); }
+                    Some((request, reply)) => { let _ = reply.send(self.cycle_span().in_scope(|| self.handle(request))); }
                     None => break,
                 },
-                Some(sample) = samples.recv() => self.on_internal(Internal::Sample(sample)),
-                Some(message) = internal.recv() => self.on_internal(message),
-                _ = ticker.tick() => self.tick(),
+                Some(sample) = samples.recv() => self.cycle_span().in_scope(|| self.on_internal(Internal::Sample(sample))),
+                Some(message) = internal.recv() => self.cycle_span().in_scope(|| self.on_internal(message)),
+                _ = ticker.tick() => self.cycle_span().in_scope(|| self.tick()),
             }
         }
         if let Some(watch) = &mut self.watch {

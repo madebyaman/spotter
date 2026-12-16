@@ -6,6 +6,7 @@
 //! | config | `SPOTTER_CONFIG`  | `$XDG_CONFIG_HOME/spotter/config.toml` (`~/.config/...`)       |
 //! | db     | `SPOTTER_DB`      | `$XDG_DATA_HOME/spotter/spotter.db` (`~/.local/share/...`)     |
 //! | socket | `SPOTTER_SOCKET`  | `$XDG_RUNTIME_DIR/spotter/spotter.sock`, else `$XDG_STATE_HOME/spotter/spotter.sock` (`~/.local/state/...`) |
+//! | logs   | `SPOTTER_LOG_DIR` | `$XDG_STATE_HOME/spotter/logs` (`~/.local/state/...`)          |
 
 use std::env;
 use std::path::PathBuf;
@@ -46,4 +47,9 @@ pub fn socket_file() -> PathBuf {
         };
         dir.join("spotter/spotter.sock")
     })
+}
+
+/// Where spotterd and the native host write their logs, and the Logs window reads them.
+pub fn log_dir() -> PathBuf {
+    override_or("SPOTTER_LOG_DIR", || xdg("XDG_STATE_HOME", ".local/state").join("spotter/logs"))
 }

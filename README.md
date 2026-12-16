@@ -36,6 +36,7 @@ spot note "look up X"      # park a thought in the distraction inbox
 spot inbox [--clear ID|all]   # list (or clear) parked thoughts
 spot capture               # the floating capturer (bind it to a key)
 spot settings              # session defaults and the AI judge
+spot logs [--dir]          # the logs window (or print where the log files are)
 spot bar [--waybar]        # status line for a bar (streams; see below)
 spot click next|pause      # one-click controls; opens the window instead when a form is next
 spot status --json         # e.g. for a Waybar custom module
@@ -116,6 +117,21 @@ everything, keeps the keyboard until closed and needs no window rules (`layerrul
 `blur, spotter-capture` apply if you want them). Without layer shell it opens as a normal window with
 app_id `spotter-capture`. A second press while it's open does nothing.
 
+## Logs
+
+spotterd keeps a log of what it's doing: phase changes, the front window as it changes, the tab the
+browser extension reports, and every judge or target-check call with its full system prompt, prompt
+and reply (never the API key). Each line inside a cycle is tagged with it, like a request id. The
+native host logs the extension connecting and losing spotterd.
+
+Open them with `spot logs` (on macOS Spotter → Logs, ⇧⌘L; on Linux the Logs button, Ctrl+Shift+L).
+The window shows the last two days, follows new lines while scrolled to the bottom, filters by text and
+level, and shows a whole line (the prompts, the reply) when you click it.
+
+They're JSON lines, one file a day per program, a week kept (a few MB at most), in
+`~/.local/state/spotter/logs`. `RUST_LOG=debug` logs more. Under systemd the journal gets only
+warnings and errors; in a terminal spotterd prints everything too.
+
 ## Browser extension
 
 `extension/` is a Chrome extension (Chromium, Brave, Edge and Vivaldi too). While you work it blocks
@@ -172,7 +188,7 @@ cargo install --path crates/spotterd && cargo install --path crates/spot
 cargo install --path crates/native-host && spotter-native-host install
 cp contrib/spotterd.service ~/.config/systemd/user/
 systemctl --user daemon-reload && systemctl --user enable --now spotterd
-journalctl --user -u spotterd -f
+spot logs                  # or: journalctl --user -u spotterd (warnings and errors)
 ```
 
 The unit starts with `graphical-session.target`. Started that way, spotterd finds Hyprland's socket
@@ -187,6 +203,7 @@ mako, dunst...). Then add the Waybar module below and load the extension.
 | config | `~/.config/spotter/config.toml` (written with defaults on first run; changes apply to the next session, `[judge]` to its next check; the settings window edits it in place, comments kept) | `SPOTTER_CONFIG` |
 | data   | `~/.local/share/spotter/spotter.db`        | `SPOTTER_DB`     |
 | socket | `$XDG_RUNTIME_DIR/spotter/spotter.sock`, else `~/.local/state/spotter/spotter.sock` | `SPOTTER_SOCKET` |
+| logs   | `~/.local/state/spotter/logs` (`spotterd.<date>.log`, `native-host.<date>.log`; a week kept) | `SPOTTER_LOG_DIR` |
 
 ## Protocol (for UIs)
 

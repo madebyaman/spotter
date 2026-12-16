@@ -80,6 +80,12 @@ enum Cmd {
     Capture,
     /// Open the settings window: session defaults and the AI judge
     Settings,
+    /// Open the logs window: what spotterd and the browser extension are doing
+    Logs {
+        /// Print the log directory instead (JSON lines, one file a day)
+        #[arg(long)]
+        dir: bool,
+    },
     /// Stream a status line for a bar: plain text, or Waybar JSON with --waybar
     Bar {
         /// Print Waybar custom-module JSON (`"return-type": "json"`)
@@ -123,6 +129,13 @@ fn run(cli: Cli) -> Result<()> {
         Some(Cmd::Capture) => return spotter_client::open_capture(cli.socket.as_deref()).map_err(anyhow::Error::msg),
         Some(Cmd::Settings) => {
             return spotter_client::open_settings(cli.socket.as_deref()).map_err(anyhow::Error::msg);
+        }
+        Some(Cmd::Logs { dir: true }) => {
+            println!("{}", spotter_core::paths::log_dir().display());
+            return Ok(());
+        }
+        Some(Cmd::Logs { dir: false }) => {
+            return spotter_client::open_logs(cli.socket.as_deref()).map_err(anyhow::Error::msg);
         }
         Some(Cmd::Bar { waybar }) => return bar(socket, waybar),
         Some(Cmd::Click { action }) => return click(&socket, cli.socket.as_deref(), action),
@@ -173,7 +186,7 @@ fn run(cli: Cli) -> Result<()> {
             };
             print_inbox(&client.clear_notes(id)?)
         }
-        Cmd::Open | Cmd::Settings | Cmd::Bar { .. } | Cmd::Click { .. } | Cmd::Capture => {
+        Cmd::Open | Cmd::Settings | Cmd::Logs { .. } | Cmd::Bar { .. } | Cmd::Click { .. } | Cmd::Capture => {
             unreachable!("handled before connecting")
         }
     }
