@@ -290,7 +290,7 @@ impl SpotterWindow {
         widgets::header_bar(cx)
             .when(compact, |bar| {
                 bar.child(
-                    widgets::icon_button("sidebar", IconName::PanelLeft, "Sidebar", cx)
+                    widgets::tool_button("sidebar", IconName::Menu, "Menu", cx)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.sidebar_open = !this.sidebar_open;
                             cx.notify();
@@ -299,17 +299,6 @@ impl SpotterWindow {
             })
             .child(div().pl_1().font_semibold().whitespace_nowrap().text_ellipsis().overflow_hidden().child(title))
             .child(h_flex().flex_1().min_w_0().gap_2().items_center().child(controls))
-            // On macOS these live in the menu bar (Spotter → Settings…, ⌘,).
-            .when(cfg!(not(target_os = "macos")), |bar| {
-                bar.child(
-                    widgets::icon_button("logs", IconName::SquareTerminal, "Logs (Ctrl+Shift+L)", cx)
-                        .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::OpenLogs), cx)),
-                )
-                .child(
-                    widgets::icon_button("preferences", IconName::Settings, "Preferences (Ctrl+,)", cx)
-                        .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::OpenSettings), cx)),
-                )
-            })
     }
 
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -365,6 +354,26 @@ impl SpotterWindow {
             .collapsible(false)
             .header(div().px_2().py_1().font_semibold().child("Spotter"))
             .child(menu)
+            // On macOS these live in the menu bar (Spotter → Settings…, ⌘,).
+            .when(cfg!(not(target_os = "macos")), |sidebar| sidebar.child(app_menu(cx)))
             .footer(footer)
     }
+}
+
+/// Preferences and Logs, labelled and with their shortcuts, under the pages.
+fn app_menu(cx: &App) -> SidebarMenu {
+    let muted = cx.theme().muted_foreground;
+    let item = |label: &'static str, icon: IconName, keys: &'static str, open: fn(&mut Window, &mut App)| {
+        SidebarMenuItem::new(label)
+            .icon(icon)
+            .on_click(move |_, window, cx| open(window, cx))
+            .suffix(move |_, _| div().text_xs().text_color(muted).child(keys))
+    };
+    SidebarMenu::new()
+        .child(item("Preferences", IconName::Settings, "Ctrl+,", |window, cx| {
+            window.dispatch_action(Box::new(crate::OpenSettings), cx)
+        }))
+        .child(item("Logs", IconName::SquareTerminal, "Ctrl+Shift+L", |window, cx| {
+            window.dispatch_action(Box::new(crate::OpenLogs), cx)
+        }))
 }

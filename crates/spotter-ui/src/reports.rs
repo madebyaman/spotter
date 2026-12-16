@@ -614,8 +614,7 @@ impl SpotterWindow {
             .gap_1()
             .items_center()
             .child(div().flex_1())
-            .when(self.reports.copied, |row| row.child(div().text_sm().text_color(cx.theme().muted_foreground).child("Copied")))
-            .child(widgets::icon_button("copy", IconName::Copy, "Copy as Markdown", cx).on_click(cx.listener(
+            .child(widgets::tool_button("copy", IconName::Copy, if self.reports.copied { "Copied" } else { "Copy as Markdown" }, cx).on_click(cx.listener(
                 move |this, _, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(markdown.clone()));
                     this.reports.copied = true;
@@ -623,14 +622,14 @@ impl SpotterWindow {
                 },
             )))
             .when(!s.is_active(), |row| {
-                row.child(widgets::icon_button("delete", IconName::Delete, "Delete session", cx).on_click(cx.listener(
+                row.child(widgets::tool_button("delete", IconName::Delete, "Delete", cx).on_click(cx.listener(
                     |this, _, _, cx| {
                         this.reports.confirm_delete = true;
                         cx.notify();
                     },
                 )))
             });
-        let back = widgets::icon_button("back", IconName::ChevronLeft, "Back", cx).on_click(cx.listener(|this, _, _, cx| {
+        let back = widgets::tool_button("back", IconName::ChevronLeft, "Back", cx).on_click(cx.listener(|this, _, _, cx| {
             this.reports.close();
             cx.notify();
         }));

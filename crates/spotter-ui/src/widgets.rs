@@ -3,7 +3,7 @@
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _, Size, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use native_theme_gpui::{ActiveNativeTheme as _, geometry};
@@ -26,14 +26,52 @@ pub fn button(id: impl Into<ElementId>, label: &str, primary: bool, disabled: bo
     }
 }
 
-/// A small flat button showing only an icon, with the platform's hover and press colours.
+/// A flat button showing only an icon, as tall as the platform's push buttons so it's easy
+/// to hit. `label` is its tooltip and accessible name. Only for icons whose meaning is plain
+/// where they sit (arrows beside a date); anything else gets a [`tool_button`].
 pub fn icon_button(id: impl Into<ElementId>, icon: IconName, label: &str, cx: &App) -> Button {
+    let label = SharedString::from(label.to_string());
+    // A square as tall as a push button (gpui-component's own 32px where the theme doesn't
+    // say). An icon-only button is a fixed square, so it takes no padding.
+    let rest = cx.native_theme().and_then(|t| t.resolved(cx)).and_then(|r| geometry::ghost_button_rest(r).ok());
     Button::new(id)
         .icon(icon)
-        .small()
         .custom(native_theme_gpui::toolkit::variants::ghost_button(cx))
-        .tooltip(label.to_string())
-        .accessibility_label(SharedString::from(label.to_string()))
+        .when_some(rest, |b, s| b.refine_style(&s))
+        .when_some(control_height(cx), |b, h| b.with_size(Size::Size(h)))
+        .tooltip(label.clone())
+        .accessibility_label(label)
+}
+
+/// The platform's push button height, where the theme states it.
+fn control_height(cx: &App) -> Option<Pixels> {
+    let body = cx.native_theme().and_then(|t| t.resolved(cx)).and_then(|r| geometry::button(r).ok())?;
+    match body.size.height? {
+        Length::Definite(DefiniteLength::Absolute(AbsoluteLength::Pixels(h))) => Some(h),
+        _ => None,
+    }
+}
+
+/// A flat button with an icon and its label, as tall as the platform's push buttons.
+pub fn tool_button(id: impl Into<ElementId>, icon: IconName, label: &str, cx: &App) -> Button {
+    let label = SharedString::from(label.to_string());
+    let text = cx.native_theme().and_then(|t| t.resolved(cx)).and_then(|r| geometry::button_label(r).ok());
+    let button = flat(Button::new(id).icon(icon), cx).accessibility_label(label.clone());
+    match text {
+        Some(text) => button.child(div().whitespace_nowrap().refine_style(&text).child(label)),
+        None => button.label(label),
+    }
+}
+
+/// A button without a fill at rest, sized like the platform's push buttons, with its hover
+/// and press colours.
+fn flat(button: Button, cx: &App) -> Button {
+    let body = cx.native_theme().and_then(|t| t.resolved(cx)).and_then(|r| geometry::button(r).ok());
+    let rest = cx.native_theme().and_then(|t| t.resolved(cx)).and_then(|r| geometry::ghost_button_rest(r).ok());
+    button
+        .custom(native_theme_gpui::toolkit::variants::ghost_button(cx))
+        .when_some(body, |b, s| b.refine_style(&s))
+        .when_some(rest, |b, s| b.refine_style(&s))
 }
 
 /// A one-line text field at the platform's height.

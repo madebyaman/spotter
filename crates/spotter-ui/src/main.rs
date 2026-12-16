@@ -5,8 +5,8 @@
 //! `spotter-ui --capture` (`spot capture`) the floating capturer for the distraction inbox.
 //!
 //! Settings open the platform's way: Spotter → Settings… (⌘,) in the macOS menu bar; on
-//! Linux, the Preferences button in the window, or Ctrl+,. Logs likewise: Spotter → Logs
-//! (⇧⌘L), or the Logs button (Ctrl+Shift+L).
+//! Linux, Preferences in the window's sidebar, or Ctrl+,. Logs likewise: Spotter → Logs
+//! (⇧⌘L), or Logs in the sidebar (Ctrl+Shift+L).
 
 mod app;
 mod capture;

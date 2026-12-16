@@ -77,7 +77,7 @@ pub fn list<V: 'static>(
                         .child(Label::new(meta).text_sm().text_color(muted)),
                 )
                 .child(
-                    widgets::icon_button(("clear-note", id as u64), IconName::Close, "Clear", cx)
+                    widgets::tool_button(("clear-note", id as u64), IconName::Close, "Clear", cx)
                         .on_click(cx.listener(move |this, _, _, cx| clear(this, id, cx))),
                 ),
         );
