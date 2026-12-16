@@ -360,7 +360,8 @@ impl SpotterWindow {
     }
 }
 
-/// Preferences and Logs, labelled and with their shortcuts, under the pages.
+/// Preferences and Logs, labelled and with their shortcuts, under the pages. The sidebar
+/// puts no gap between its menus, so this one keeps its own: a group apart from the pages.
 fn app_menu(cx: &App) -> SidebarMenu {
     let muted = cx.theme().muted_foreground;
     let item = |label: &'static str, icon: IconName, keys: &'static str, open: fn(&mut Window, &mut App)| {
@@ -370,6 +371,7 @@ fn app_menu(cx: &App) -> SidebarMenu {
             .suffix(move |_, _| div().text_xs().text_color(muted).child(keys))
     };
     SidebarMenu::new()
+        .pt_5()
         .child(item("Preferences", IconName::Settings, "Ctrl+,", |window, cx| {
             window.dispatch_action(Box::new(crate::OpenSettings), cx)
         }))
