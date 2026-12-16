@@ -1,17 +1,19 @@
+//! The daemon's entry point, run as `spotter daemon` (the app's binary is the daemon too).
+
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use clap::Parser;
 use spotter_core::config::Config;
 use spotter_core::paths;
-use spotterd::server::{self, Daemon};
-use spotterd::store::Store;
+use crate::server::{self, Daemon};
+use crate::store::Store;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::prelude::*;
 
 /// Spotter daemon: runs work-cycle sessions, keeps the timers, stores everything locally.
 #[derive(Parser)]
-#[command(version)]
+#[command(name = "spotter daemon", version)]
 struct Args {
     /// Unix socket to listen on [env: SPOTTER_SOCKET]
     #[arg(long)]
@@ -24,10 +26,16 @@ struct Args {
     config: Option<PathBuf>,
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+/// Run the daemon until SIGTERM or ctrl-c. `args` are its command line arguments, after
+/// the program name (`--socket`, `--db`, `--config`). `on_ready` runs once the socket is
+/// listening, with its path: the app starts its tray icon there.
+pub fn main(args: impl IntoIterator<Item = String>, on_ready: impl FnOnce(&Path)) -> Result<()> {
+    let args = Args::parse_from(std::iter::once("spotter daemon".to_string()).chain(args));
+    tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(run(args, on_ready))
+}
+
+async fn run(args: Args, on_ready: impl FnOnce(&Path)) -> Result<()> {
     let log_error = init_logging().err();
-    let args = Args::parse();
     let socket = args.socket.unwrap_or_else(paths::socket_file);
     let db = args.db.unwrap_or_else(paths::database_file);
     let config = args.config.unwrap_or_else(paths::config_file);
@@ -45,6 +53,7 @@ async fn main() -> Result<()> {
     tracing::info!(socket = %socket.display(), db = %db.display(), config = %config.display(), "spotterd ready");
 
     let handle = server::spawn(daemon);
+    on_ready(&socket);
     let result = tokio::select! {
         r = server::serve(listener, handle) => r,
         _ = shutdown_signal() => Ok(()),

@@ -1,4 +1,4 @@
-//! The capturer (`spot capture`, `spotter-ui --capture`): a small floating box, like a
+//! The capturer (`spot capture`, `spotter --capture`): a small floating box, like a
 //! launcher, to park a thought in the distraction inbox without leaving what you're doing.
 //! Enter parks it and closes; Esc closes. The parked thoughts are listed under the input,
 //! each with a clear button.
@@ -58,7 +58,7 @@ pub fn open(socket: PathBuf, cx: &mut App) {
             Ok(_) => Ok(()),
             // No layer shell (X11, or a compositor without it): an ordinary window.
             Err(e) if cfg!(target_os = "linux") => {
-                eprintln!("spotter-ui: no overlay ({e:#}); opening a window instead");
+                eprintln!("spotter: no overlay ({e:#}); opening a window instead");
                 let retry = cx.update(|cx| gpui_kit::open_window(options(WindowKind::Normal), cx, build(socket)));
                 retry.await.map(drop)
             }
@@ -67,7 +67,7 @@ pub fn open(socket: PathBuf, cx: &mut App) {
         cx.update(|cx| match opened {
             Ok(()) => cx.activate(true),
             Err(e) => {
-                eprintln!("spotter-ui: could not open the capturer: {e:#}");
+                eprintln!("spotter: could not open the capturer: {e:#}");
                 cx.quit();
             }
         })

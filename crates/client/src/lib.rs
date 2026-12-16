@@ -29,7 +29,7 @@ use spotter_core::state::Event;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
-    #[error("spotterd isn't running (no socket at {0}); start it with `spotterd`")]
+    #[error("spotterd isn't running (no socket at {0}); start it with `spotter daemon`")]
     NotRunning(PathBuf),
     #[error("{0}")]
     Daemon(String),

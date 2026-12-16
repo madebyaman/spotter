@@ -30,7 +30,7 @@ pub fn install(cx: &mut App) {
     let dark = theme.resolve(&os.clone().with_scheme(Scheme::Dark));
     let (other, shown) = if os.scheme == Scheme::Dark { (&light, &dark) } else { (&dark, &light) };
     if let Err(e) = native_theme_gpui::apply(other, cx).and_then(|()| native_theme_gpui::apply(shown, cx)) {
-        eprintln!("spotter-ui: the OS theme was not installed: {e}");
+        eprintln!("spotter: the OS theme was not installed: {e}");
         return;
     }
     ICONS.with(|cell| {

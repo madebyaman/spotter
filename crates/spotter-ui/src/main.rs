@@ -1,8 +1,16 @@
-//! `spotter-ui`: the Spotter window. Connects to spotterd's socket (`SPOTTER_SOCKET` or the
-//! default path), shows the current phase's questions as a form and a countdown while working
-//! or on break. Usually launched with `spot open`; `spotter-ui --settings` (`spot settings`)
-//! opens the settings window instead, `spotter-ui --logs` (`spot logs`) the logs window, and
-//! `spotter-ui --capture` (`spot capture`) the floating capturer for the distraction inbox.
+//! `spotter`: the Spotter app. One binary, two processes: `spotter daemon` is spotterd (the
+//! state, timers and store; started at login), and plain `spotter` is the window, which
+//! connects to its socket (`SPOTTER_SOCKET` or the default path) and starts the daemon first
+//! if it isn't running. The window shows the current phase's questions as a form and a
+//! countdown while working or on break. `spotter --settings` (`spot settings`) opens the
+//! settings window instead, `spotter --logs` (`spot logs`) the logs window, and
+//! `spotter --capture` (`spot capture`) the floating capturer for the distraction inbox.
+//!
+//! `spotter daemon` also puts Spotter in the tray on Linux (`tray.rs`): the countdown as a
+//! ring, the controls in its menu.
+//!
+//! The daemon stays its own process so a window crash or a compositor restart never stops a
+//! running cycle's timers.
 //!
 //! Settings open the platform's way: Spotter → Settings… (⌘,) in the macOS menu bar; on
 //! Linux, Preferences in the window's sidebar, or Ctrl+,. Logs likewise: Spotter → Logs
@@ -17,6 +25,8 @@ mod now;
 mod reports;
 mod settings;
 mod theme;
+#[cfg(target_os = "linux")]
+mod tray;
 mod widgets;
 
 use std::path::PathBuf;
@@ -35,7 +45,21 @@ const KEYS: (&str, &str, &str) = ("cmd-,", "cmd-shift-l", "cmd-q");
 const KEYS: (&str, &str, &str) = ("ctrl-,", "ctrl-shift-l", "ctrl-q");
 
 fn main() {
+    let mut args = std::env::args().skip(1).peekable();
+    if args.peek().is_some_and(|a| a == "daemon") {
+        // The tray icon lives with the daemon, so it's there from login.
+        #[cfg(target_os = "linux")]
+        let on_ready = tray::spawn;
+        #[cfg(not(target_os = "linux"))]
+        let on_ready = |_: &std::path::Path| {};
+        if let Err(e) = spotterd::run::main(args.skip(1), on_ready) {
+            eprintln!("spotter daemon: {e:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let socket = spotter_core::paths::socket_file();
+    ensure_daemon(&socket);
     let settings_only = std::env::args().skip(1).any(|a| a == "--settings");
     let capture = std::env::args().skip(1).any(|a| a == "--capture");
     let logs_only = std::env::args().skip(1).any(|a| a == "--logs");
@@ -110,6 +134,25 @@ fn capture_lock(_: &std::path::Path) -> Option<()> {
     Some(())
 }
 
+/// Start `spotter daemon` in the background unless one is answering on `socket` (it's
+/// normally started at login; this covers running the app before installing that).
+fn ensure_daemon(socket: &std::path::Path) {
+    if std::os::unix::net::UnixStream::connect(socket).is_ok() {
+        return;
+    }
+    if let Err(e) = spotter_client::launch::start_daemon(Some(socket)) {
+        eprintln!("spotter: {e}");
+        return;
+    }
+    // Give it a moment to bind, so the window opens connected rather than retrying.
+    for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        if std::os::unix::net::UnixStream::connect(socket).is_ok() {
+            return;
+        }
+    }
+}
+
 fn open_main(socket: PathBuf, cx: &mut App) {
     let options = WindowOptions {
         app_id: Some(APP_ID.into()),
@@ -124,7 +167,7 @@ fn open_main(socket: PathBuf, cx: &mut App) {
         // `spot open` runs from a terminal: come to the front rather than behind it.
         Ok(_) => cx.update(|cx| cx.activate(true)),
         Err(e) => {
-            eprintln!("spotter-ui: could not open the window: {e:#}");
+            eprintln!("spotter: could not open the window: {e:#}");
             cx.update(|cx| cx.quit());
         }
     })

@@ -1,19 +1,24 @@
 [package]
 name = "spotter-ui"
-description = "Spotter desktop window (GPUI + gpui-kit, themed like the host OS)."
+description = "Spotter: the desktop app (GPUI + gpui-kit, themed like the host OS) and, as `spotter daemon`, the daemon."
 version.workspace = true
 edition.workspace = true
 
 [[bin]]
-name = "spotter-ui"
+name = "spotter"
 path = "src/main.rs"
 
 [dependencies]
 spotter-core.workspace = true
 spotter-client.workspace = true
+spotterd = { path = "../spotterd" }
 anyhow.workspace = true
 chrono.workspace = true
 futures.workspace = true
 gpui-kit.workspace = true
 native-theme-gpui.workspace = true
 serde_json.workspace = true
+tracing.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3", features = ["blocking"] }

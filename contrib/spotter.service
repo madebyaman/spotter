@@ -1,0 +1,20 @@
+# systemd user unit: the Spotter daemon (`spotter daemon`), started with the graphical
+# session so it can see windows (Hyprland's socket), idle time (Wayland) and show
+# notifications. scripts/install.sh installs and enables it. It finds Hyprland and the
+# Wayland socket on its own if the session didn't export HYPRLAND_INSTANCE_SIGNATURE /
+# WAYLAND_DISPLAY, and keeps retrying until the compositor is up. A session open at
+# logout resumes next time.
+#   journalctl --user -u spotter -f     (warnings and errors; `spot logs` has the rest)
+[Unit]
+Description=Spotter work-cycle daemon
+Documentation=https://github.com/madebyaman/spotter
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/spotter daemon
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

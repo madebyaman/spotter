@@ -55,7 +55,7 @@ pub fn open(socket: PathBuf, cx: &mut App) {
             cx.set_global(OpenWindow(handle));
             cx.activate(true);
         }),
-        Err(e) => cx.update(|_| eprintln!("spotter-ui: could not open {TITLE}: {e:#}")),
+        Err(e) => cx.update(|_| eprintln!("spotter: could not open {TITLE}: {e:#}")),
     })
     .detach();
 }

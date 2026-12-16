@@ -1,5 +1,5 @@
-//! What a status bar shows: one short line, a tooltip and state classes. Shared by
-//! `spot bar` (Waybar) and `spotter-tray` (the macOS menu bar), so both always agree.
+//! What a tray item shows: one short line, a tooltip and the state. Shared by the Linux
+//! tray (`spotter daemon`) and `spotter-tray` (the macOS menu bar), so both always agree.
 
 use spotter_core::protocol::SessionView;
 use spotter_core::state::{Phase, TimerKind};
@@ -18,23 +18,6 @@ pub struct BarStatus {
     pub paused: bool,
     /// A form is waiting (prep, review, debrief): clicks open the window.
     pub needs_window: bool,
-}
-
-impl BarStatus {
-    /// Classes for CSS: the phase, plus `overtime`, `paused` and `needs-input` as they apply.
-    pub fn classes(&self) -> Vec<&'static str> {
-        let mut classes = vec![self.phase];
-        if self.overtime {
-            classes.push("overtime");
-        }
-        if self.paused {
-            classes.push("paused");
-        }
-        if self.needs_window && self.phase != "offline" {
-            classes.push("needs-input");
-        }
-        classes
-    }
 }
 
 /// Phases whose next step is a form (or starting a session): one-click controls open the
@@ -192,7 +175,7 @@ mod tests {
     fn working_shows_the_clock_and_progress() {
         let st = status_at(&working(Some(6)), 10);
         assert_eq!(st.text, "20:00 · 1/6");
-        assert_eq!(st.classes(), vec!["working"]);
+        assert_eq!(st.phase, "working");
         assert!(!st.needs_window);
     }
 

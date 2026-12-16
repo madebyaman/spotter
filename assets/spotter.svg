@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>Spotter</title>
+  <!-- A work cycle three-quarters run, around the one thing you're focused on.
+       Same mark as the extension's icon (extension/icons/spotter.svg), drawn for the desktop. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a3442"/>
+      <stop offset="1" stop-color="#151b23"/>
+    </linearGradient>
+    <linearGradient id="arc" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffb340"/>
+      <stop offset="1" stop-color="#ff8a00"/>
+    </linearGradient>
+  </defs>
+  <rect x="32" y="32" width="448" height="448" rx="100" fill="url(#bg)"/>
+  <rect x="32.5" y="32.5" width="447" height="447" rx="99.5" fill="none" stroke="#ffffff" stroke-opacity="0.08"/>
+  <circle cx="256" cy="256" r="136" fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="48"/>
+  <path d="M256 120 A136 136 0 1 1 120 256" fill="none" stroke="url(#arc)" stroke-width="48" stroke-linecap="round"/>
+  <circle cx="256" cy="256" r="42" fill="#ffffff"/>
+</svg>

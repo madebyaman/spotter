@@ -1,7 +1,25 @@
 # Spotter
 
 Ultraworking-style work cycles: session prep → (cycle prep → work → review → break)×N → debrief.
-A background daemon keeps the state and the timers and stores everything in SQLite. The `spot` CLI drives it.
+One app, `spotter`: its daemon (`spotter daemon`, started at login) keeps the state and the timers,
+stores everything in SQLite and puts Spotter in the tray; `spotter` opens the window. The `spot` CLI
+drives it from a terminal.
+
+## Install
+
+```sh
+scripts/install.sh            # downloads the latest release and installs it
+```
+
+or, from a release tarball, `tar xzf spotter-linux-x86_64.tar.gz && spotter-linux-x86_64/install.sh`.
+It installs for your user only: `spotter`, `spot` and `spotter-native-host` in `~/.local/bin`, Spotter
+in the app launcher, the daemon as a systemd user unit started with every login (a LaunchAgent on
+macOS), and the browser extension in `~/.local/share/spotter/extension`. `install.sh --uninstall`
+removes it all and keeps your data and config.
+
+To cut a release: `scripts/package.sh` builds `dist/spotter-<os>-<arch>.tar.gz`, and
+`scripts/package.sh --publish` also uploads it as GitHub release `v<version>` (bump `version` in
+`Cargo.toml` first).
 
 ## Crates
 
@@ -9,19 +27,15 @@ A background daemon keeps the state and the timers and stores everything in SQLi
 |------------------|----------------------------------------------------------------------------------------------|
 | `spotter-core`   | Config, state machine, wire protocol. Pure: no I/O, no async, time passed in. All the logic and most tests live here. |
 | `spotter-client` | Blocking `std` client for the socket (request/response and subscriptions). Executor-agnostic, for the CLI and the future GPUI app. |
-| `spotterd`       | tokio daemon: an actor that owns the state and the SQLite store, plus the Unix socket server. Also runs the AI judge. |
+| `spotterd`       | The daemon, as a library: a tokio actor that owns the state and the SQLite store, plus the Unix socket server. Also runs the AI judge. Runs as `spotter daemon`. |
 | `spot`           | CLI.                                                                                          |
 | `spotter-tray`   | macOS menu bar item: countdown and cycle, an orange dot in overtime, a menu to move on/pause (or open the window when a form is next). |
 | `spotter-native-host` | Bridge between the browser extension (`extension/`) and spotterd, over native messaging. |
-| `spotter-ui`     | GPUI window (`spot open`): a sidebar with Now (a start page when idle; the target over a countdown while working; the current questions as a form), Today, History (week / month / year) and Inbox, and a report per session (copy as Markdown, or delete). Built on gpui-kit, themed from the live OS theme by native-theme-gpui (macOS, GNOME/Adwaita, KDE/Breeze; follows light/dark). Wayland app_id `spotter`. |
+| `spotter-ui`     | The `spotter` binary. `spotter daemon` runs the daemon and, on Linux, the tray icon. `spotter` is the GPUI window (`spot open`): a sidebar with Now (a start page when idle; the target over a countdown while working; the current questions as a form), Today, History (week / month / year) and Inbox, and a report per session (copy as Markdown, or delete). Built on gpui-kit, themed from the live OS theme by native-theme-gpui (macOS, GNOME/Adwaita, KDE/Breeze; follows light/dark). Wayland app_id `spotter`. |
 
 ## Usage
 
 ```sh
-cargo install --path crates/spotterd && cargo install --path crates/spot && cargo install --path crates/spotter-ui
-cargo install --path crates/spotter-tray   # macOS only
-spotterd &                 # or as a service: see "Running on Fedora + Hyprland"
-
 spot start --cycles 6      # or omit --cycles for an open-ended session
 spot answer                # walk through the current questions, then move on
 spot                       # status
@@ -38,9 +52,7 @@ spot inbox [--clear ID|all]   # list (or clear) parked thoughts
 spot capture               # the floating capturer (bind it to a key)
 spot settings              # session defaults and the AI judge
 spot logs [--dir]          # the logs window (or print where the log files are)
-spot bar [--waybar]        # status line for a bar (streams; see below)
-spot click next|pause      # one-click controls; opens the window instead when a form is next
-spot status --json         # e.g. for a Waybar custom module
+spot status --json         # the raw snapshot, for scripts
 ```
 
 **Timers never move you on.** When work time runs out, you get a desktop notification (and a `time_up`
@@ -87,7 +99,7 @@ sharpen = true                           # check cycle targets at cycle prep (be
 For Ollama: `ollama pull llama3.2` (or any model that follows JSON schemas well), then "Test
 Connection" in the settings. Thinking is off by default (`reasoning_effort: "none"`): on a local
 reasoning model like `qwen3.5:9b` that takes a check-in from about a minute to well under a second. Seeing the window needs **Hyprland** on Linux (spotterd asks its socket;
-as a systemd service it finds the running instance on its own) or, on **macOS**, permission for spotterd
+as a systemd service it finds the running instance on its own) or, on **macOS**, permission for `spotter`
 (or the terminal running it) to control System Events, plus Accessibility for window titles.
 
 ### Target sharpener
@@ -153,10 +165,8 @@ distracting sites (YouTube and Reddit by default) with a page showing the time l
 target, and it tells Spotter which site is in front, so the judge sees `Some video · youtube.com`
 rather than just the browser. Its badge counts down the minutes. Breaks unblock everything.
 
-```sh
-cargo install --path crates/native-host && spotter-native-host install
-# chrome://extensions → Developer mode → Load unpacked → extension/
-```
+`install.sh` registers the native host; then chrome://extensions → Developer mode → Load unpacked →
+`~/.local/share/spotter/extension` (or `extension/` in a checkout).
 
 ```toml
 [browser]
@@ -165,50 +175,27 @@ block = ["youtube.com", "reddit.com"]   # subdomains included; read again at eac
 
 See [`extension/README.md`](extension/README.md).
 
-## Status bars
+## Tray
 
-Both show the same line (`12:34 · 2/6`, `⏸ 12:34 · 2/6`, `Break 04:10`, `Review · 2/6`,
-`+03:12 · 2/6` in overtime). Clicks act while working or on break. During prep, review or
-debrief they open the window, because the next step there is a form.
+`spotter daemon` puts Spotter in the tray (a StatusNotifierItem: Waybar's `tray` module, KDE, GNOME
+with AppIndicator support...). The icon is Spotter's mark in plain white. Its tooltip has the
+status (`12:34 · 2/6`, the phase, when the timer ends), and its menu moves on, pauses, ends the session, parks a thought and opens
+the window or settings. Left click opens the window; middle click moves on (or opens the window when
+the next step is a form).
 
-**Waybar** (Hyprland), a custom module:
-
-```jsonc
-"custom/spotter": {
-  "exec": "spot bar --waybar",
-  "return-type": "json",
-  "on-click": "spot open",
-  "on-click-middle": "spot click next",
-  "on-click-right": "spot click pause"
-}
-```
-
-```css
-#custom-spotter.overtime    { color: #ff9500; }
-#custom-spotter.paused      { opacity: 0.6; }
-#custom-spotter.needs-input { color: @accent_color; }
-#custom-spotter.idle, #custom-spotter.offline { opacity: 0.5; }
-```
-
-Classes: the phase (`idle`, `session_prep`, `cycle_prep`, `working`, `cycle_review`, `break`,
-`session_debrief`, `offline`) plus `overtime`, `paused` and `needs-input`.
-
-**macOS**: run `spotter-tray` (add it to Login Items to start it with the Mac).
+**macOS**: run `spotter-tray` for the menu bar item (add it to Login Items to start it with the Mac).
 
 ## Running on Fedora + Hyprland
 
-```sh
-cargo install --path crates/spotterd && cargo install --path crates/spot
-cargo install --path crates/native-host && spotter-native-host install
-cp contrib/spotterd.service ~/.config/systemd/user/
-systemctl --user daemon-reload && systemctl --user enable --now spotterd
-spot logs                  # or: journalctl --user -u spotterd (warnings and errors)
-```
-
-The unit starts with `graphical-session.target`. Started that way, spotterd finds Hyprland's socket
+`scripts/install.sh` sets it all up: the `spotter.service` user unit (in `contrib/`) starts
+`spotter daemon` with `graphical-session.target`. Started that way, it finds Hyprland's socket
 (windows) and the Wayland socket (idle) even without `HYPRLAND_INSTANCE_SIGNATURE`/`WAYLAND_DISPLAY`,
 and retries until the compositor is up. Notifications go through the freedesktop service (swaync,
-mako, dunst...). Then add the Waybar module below and load the extension.
+mako, dunst...). The tray icon needs Waybar's `tray` module. `systemctl --user status spotter`,
+`spot logs` (or `journalctl --user -u spotter` for warnings and errors).
+
+From a checkout, without installing: `cargo build`, then `target/debug/spotter daemon` and
+`target/debug/spot`. The window starts the daemon itself if it isn't running.
 
 ## Files
 

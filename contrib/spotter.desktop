@@ -1,0 +1,24 @@
+[Desktop Entry]
+Type=Application
+Name=Spotter
+GenericName=Work Cycles
+Comment=Ultraworking-style focused work cycles
+Exec=spotter
+Icon=spotter
+Terminal=false
+Categories=Utility;
+Keywords=focus;pomodoro;work;cycles;timer;
+StartupWMClass=spotter
+Actions=capture;settings;logs;
+
+[Desktop Action capture]
+Name=Park a Thought
+Exec=spotter --capture
+
+[Desktop Action settings]
+Name=Settings
+Exec=spotter --settings
+
+[Desktop Action logs]
+Name=Logs
+Exec=spotter --logs
