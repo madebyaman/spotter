@@ -4,11 +4,9 @@ description = "Spotter in the macOS menu bar. (On Linux, use `spot bar --waybar`
 version.workspace = true
 edition.workspace = true
 
-[dependencies]
-spotter-core.workspace = true
-spotter-client.workspace = true
-
 # macOS only, so a Linux workspace build pulls no GTK.
 [target.'cfg(target_os = "macos")'.dependencies]
+spotter-core.workspace = true
+spotter-client.workspace = true
 tray-icon = "0.28"
 tao = "0.38"

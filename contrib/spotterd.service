@@ -1,13 +1,22 @@
-# systemd user unit for Fedora.
+# systemd user unit (Fedora + Hyprland).
 #   cp contrib/spotterd.service ~/.config/systemd/user/
 #   systemctl --user daemon-reload && systemctl --user enable --now spotterd
 #   journalctl --user -u spotterd -f
+#
+# Starts with the graphical session, so it can see windows (Hyprland's socket), idle
+# time (Wayland) and show notifications. It finds Hyprland and the Wayland socket on its
+# own if the session didn't export HYPRLAND_INSTANCE_SIGNATURE / WAYLAND_DISPLAY, and
+# keeps retrying until the compositor is up. A session open at logout resumes next time.
 [Unit]
 Description=Spotter work-cycle daemon
+Documentation=https://github.com/madebyaman/spotter
+PartOf=graphical-session.target
+After=graphical-session.target
 
 [Service]
 ExecStart=%h/.cargo/bin/spotterd
 Restart=on-failure
+RestartSec=2
 
 [Install]
-WantedBy=default.target
+WantedBy=graphical-session.target

@@ -20,7 +20,7 @@ A background daemon keeps the state and the timers and stores everything in SQLi
 ```sh
 cargo install --path crates/spotterd && cargo install --path crates/spot && cargo install --path crates/spotter-ui
 cargo install --path crates/spotter-tray   # macOS only
-spotterd &                 # Fedora: see contrib/spotterd.service
+spotterd &                 # or as a service: see "Running on Fedora + Hyprland"
 
 spot start --cycles 6      # or omit --cycles for an open-ended session
 spot answer                # walk through the current questions, then move on
@@ -38,8 +38,8 @@ spot click next|pause      # one-click controls; opens the window instead when a
 spot status --json         # e.g. for a Waybar custom module
 ```
 
-**Timers never move you on.** When work time runs out, you get a `time_up` event and the cycle carries on
-in overtime until you run `spot next`. The same goes for breaks. Prep, review and debrief are untimed, and the
+**Timers never move you on.** When work time runs out, you get a desktop notification (and a `time_up`
+event) and the cycle carries on in overtime until you run `spot next`. The same goes for breaks. Prep, review and debrief are untimed, and the
 break timer starts only after the review.
 
 Building `spotter-ui` needs Rust 1.100+ (native-theme-gpui's MSRV). gpui-kit stays on 0.13 until
@@ -54,6 +54,11 @@ into a short table (app, title, minutes) and sends it, with your session and cyc
 OpenAI-compatible server. The model answers with a JSON-schema verdict, `on_track`, `stuck` or
 `distracted`, plus a short note: cheering you on, calling out the distraction by name, or suggesting a
 way to get unstuck. The note shows as a desktop notification and in the window (`spot status` too).
+
+After a minute with no keyboard or mouse input, samples say `(away)` instead of the window, so the judge
+knows you stepped away rather than reading one page for ten minutes. On Linux this comes from the
+compositor (Wayland `ext-idle-notify-v1`; idle inhibitors such as a fullscreen video count as present).
+Spotter only reads idle state; it never locks the screen.
 
 Nothing is sampled on breaks, during prep or review, while paused, or with the judge off. Activity and
 verdicts stay in the local database (`activity` and `verdicts` tables); the server only sees each
@@ -125,6 +130,21 @@ Classes: the phase (`idle`, `session_prep`, `cycle_prep`, `working`, `cycle_revi
 `session_debrief`, `offline`) plus `overtime`, `paused` and `needs-input`.
 
 **macOS**: run `spotter-tray` (add it to Login Items to start it with the Mac).
+
+## Running on Fedora + Hyprland
+
+```sh
+cargo install --path crates/spotterd && cargo install --path crates/spot
+cargo install --path crates/native-host && spotter-native-host install
+cp contrib/spotterd.service ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now spotterd
+journalctl --user -u spotterd -f
+```
+
+The unit starts with `graphical-session.target`. Started that way, spotterd finds Hyprland's socket
+(windows) and the Wayland socket (idle) even without `HYPRLAND_INSTANCE_SIGNATURE`/`WAYLAND_DISPLAY`,
+and retries until the compositor is up. Notifications go through the freedesktop service (swaync,
+mako, dunst...). Then add the Waybar module below and load the extension.
 
 ## Files
 

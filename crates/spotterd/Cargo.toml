@@ -22,6 +22,8 @@ uuid.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 notify-rust = "4"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 
 [dev-dependencies]
 spotter-client.workspace = true

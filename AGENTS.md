@@ -5,7 +5,7 @@ Spotter: Ultraworking-style work cycles in Rust. Read `README.md` for usage and 
 ## Layout
 
 - `crates/core`: config, state machine (`state.rs`), wire protocol, judge prompt/summary. Pure: no I/O, no clock (time is passed in). Most logic and tests live here.
-- `crates/spotterd`: tokio daemon. One actor (`server.rs`) owns state, SQLite (`store.rs`), timers, activity sampling and the AI judge.
+- `crates/spotterd`: tokio daemon. One actor (`server.rs`) owns state, SQLite (`store.rs`), timers, activity sampling (`activity.rs`, idle in `idle.rs`), notifications and the AI judge. It never locks the screen.
 - `crates/client`: blocking socket client, shared by the CLI, window and tray.
 - `crates/native-host`: `spotter-native-host`, the native messaging bridge from the browser extension to the socket (and its `install`).
 - `extension/`: Chrome MV3 extension, plain JS. Pure logic in `lib/rules.js`, tested with `node --test extension/test/*.test.mjs`. Its ID is pinned by `key` in `manifest.json`; the host allows only that ID.

@@ -128,6 +128,33 @@ pub struct ActiveWindow {
     pub title: String,
 }
 
+impl ActiveWindow {
+    /// The app name for time with no keyboard or mouse input.
+    pub const AWAY: &str = "(away)";
+
+    /// What's "in front" while nobody is at the keyboard.
+    pub fn away() -> ActiveWindow {
+        ActiveWindow { app: Self::AWAY.into(), title: "no keyboard or mouse input".into() }
+    }
+
+    /// Without the spinners and status dots that terminals and CLIs animate at the start of
+    /// their titles (`◐ build`, `⠋ npm`, `✳ task`), so one window stays one span.
+    pub fn normalized(mut self) -> ActiveWindow {
+        let animated = |c: char| {
+            c.is_whitespace()
+                || ('\u{25A0}'..='\u{25FF}').contains(&c) // geometric shapes: ◐ ◑ ● ○ ■
+                || ('\u{2800}'..='\u{28FF}').contains(&c) // braille spinners: ⠋ ⠙ ⠹
+                || ('\u{2730}'..='\u{273F}').contains(&c) // stars: ✳ ✶ ✻ ✽
+                || c == '\u{00B7}' // ·
+        };
+        let trimmed = self.title.trim_start_matches(animated);
+        if trimmed.len() != self.title.len() && !trimmed.is_empty() {
+            self.title = trimmed.to_string();
+        }
+        self
+    }
+}
+
 /// A stretch of time with the same window in front.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Span {
@@ -321,6 +348,7 @@ How to decide:
 - on_track: most of the time went to windows that plausibly serve the cycle's target: editors, terminals, design tools, documents, or sites and docs about the topic. Switching between related windows is normal work.
 - stuck: still on the task, but the activity suggests no progress: a long time on one unchanging window, circling through searches, docs, Q&A sites or AI chats about the same problem, or hopping between task windows without settling on any. Being stuck is not a failure; it calls for a smaller next step.
 - distracted: a real share of the time (roughly a quarter or more, or one long sustained stretch) went to windows unrelated to the target: social media, video, news, shopping, games, or chat and email that isn't about the task. Judge a browser by its window title, not its name: it can be work or not. If a hazard they listed shows up, say so.
+- (away) rows are time with no keyboard or mouse input: reading, thinking, a call or a short step away. That alone is not distraction; if it's most of the stretch, mention it gently.
 When the evidence is thin or ambiguous, choose on_track. Never accuse without a reason in the table.
 
 The message is shown as a desktop notification:

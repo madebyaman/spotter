@@ -27,15 +27,20 @@ pub struct Sample {
     pub window: Result<Option<ActiveWindow>, String>,
 }
 
-/// Sample every [`SAMPLE`] while `tracking` is true, sending each to `samples`. Stops when
-/// either end goes away.
-pub fn spawn_sampler(mut tracking: watch::Receiver<bool>, samples: mpsc::UnboundedSender<Sample>) {
+/// Sample every [`SAMPLE`] while `tracking` is true, sending each to `samples`. While
+/// `idle` reads true (see [`crate::idle`]), samples say [`ActiveWindow::away`] instead of
+/// the window. Stops when either end goes away.
+pub fn spawn_sampler(
+    mut tracking: watch::Receiver<bool>,
+    idle: watch::Receiver<bool>,
+    samples: mpsc::UnboundedSender<Sample>,
+) {
     tokio::spawn(async move {
         loop {
             if tracking.wait_for(|on| *on).await.is_err() {
                 return;
             }
-            let window = active_window().await;
+            let window = if *idle.borrow() { Ok(Some(ActiveWindow::away())) } else { active_window().await };
             if samples.send(Sample { at: Utc::now(), window }).is_err() {
                 return;
             }

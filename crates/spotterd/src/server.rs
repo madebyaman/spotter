@@ -28,7 +28,7 @@ use tokio::time::MissedTickBehavior;
 
 use crate::activity::{self, Sample};
 use crate::store::Store;
-use crate::{judge, notify};
+use crate::{idle, judge, notify};
 
 /// How often timers are checked. Wall-clock based, so sleep/suspend can't skew them.
 const TICK: Duration = Duration::from_secs(1);
@@ -315,6 +315,10 @@ impl Daemon {
         for event in &events {
             tracing::info!(event = event.kind.name(), "{}", serde_json::to_string(&event.kind)?);
             state::apply(&mut self.state, event);
+            if let (EventKind::TimeUp { timer }, Some(session)) = (&event.kind, &self.state.session) {
+                let (title, body) = notify::time_up(session, *timer);
+                notify::spawn(title, body);
+            }
             if matches!(event.kind, EventKind::WorkStarted { .. }) {
                 // Pick up hand edits to `[judge]` at the start of each cycle.
                 match JudgeConfig::load(&self.config_path) {
@@ -377,7 +381,7 @@ impl Daemon {
         match message {
             Internal::Sample(mut sample) => {
                 if let Ok(Some(window)) = sample.window {
-                    sample.window = Ok(Some(browser::refine(window, self.tab.as_ref(), sample.at)));
+                    sample.window = Ok(Some(browser::refine(window.normalized(), self.tab.as_ref(), sample.at)));
                 }
                 if *self.tracking.borrow()
                     && let Some(watch) = &mut self.watch
@@ -451,8 +455,7 @@ impl Daemon {
                     tracing::warn!("could not save the verdict: {e:#}");
                 }
                 if self.judge.notify && self.state.phase() == Phase::Working {
-                    let (title, body) = (format!("Spotter · {}", verdict.status), verdict.message.clone());
-                    tokio::task::spawn_blocking(move || notify::show(&title, &body));
+                    notify::spawn(format!("Spotter · {}", verdict.status), verdict.message.clone());
                 }
                 watch.verdicts.push(verdict);
                 watch.judge_error = None;
@@ -468,7 +471,7 @@ impl Daemon {
     async fn run(mut self, mut jobs: mpsc::Receiver<Job>) {
         let mut internal = self.internal_rx.take().expect("run once");
         let (samples_tx, mut samples) = mpsc::unbounded_channel();
-        activity::spawn_sampler(self.tracking.subscribe(), samples_tx);
+        activity::spawn_sampler(self.tracking.subscribe(), idle::spawn(), samples_tx);
         let mut ticker = tokio::time::interval(TICK);
         ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
